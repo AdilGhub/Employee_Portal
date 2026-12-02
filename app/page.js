@@ -127,10 +127,10 @@ export default function LoginPage() {
 
   const badgeText =
     dbStatus === 'connected'
-      ? 'MongoDB Connected'
+      ? 'Connected'
       : dbStatus === 'disconnected'
-        ? 'MongoDB Disconnected'
-        : 'Checking database...';
+        ? 'Disconnected'
+        : 'Checking...';
 
   return (
     <main className="auth-viewport">

@@ -193,10 +193,10 @@ export default function SignUpPage() {
 
   const badgeText =
     dbStatus === 'connected'
-      ? 'MongoDB Connected'
+      ? 'Connected'
       : dbStatus === 'disconnected'
-        ? 'MongoDB Disconnected'
-        : 'Checking database...';
+        ? 'Disconnected'
+        : 'Checking...';
 
   return (
     <main className="form-viewport">
