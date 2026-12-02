@@ -1,0 +1,27 @@
+{
+  "name": "employee-form-mongodb",
+  "version": "1.0.0",
+  "description": "Employee data entry form backed by Express and MongoDB",
+  "main": "server.js",
+  "scripts": {
+    "dev": "next dev -p 3100",
+    "build": "next build --webpack",
+    "start": "next start -p 3100",
+    "prisma:generate": "prisma generate",
+    "prisma:push": "prisma db push"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.1",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^8.8.0",
+    "next": "^16.4.6",
+    "nodemailer": "^10.6.2",
+    "prisma": "^6.19.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-hot-toast": "^2.6.1",
+    "resend": "^6.41.0"
+  }
+}

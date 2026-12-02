@@ -1,0 +1,276 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [dbStatus, setDbStatus] = useState('checking');
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [sendingReset, setSendingReset] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    async function checkHealth() {
+      try {
+        const res = await fetch('/api/health');
+        const data = await res.json();
+        if (!active) return;
+        setDbStatus(data.dbConnected ? 'connected' : 'disconnected');
+      } catch {
+        if (!active) return;
+        setDbStatus('disconnected');
+      }
+    }
+    checkHealth();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleLogin(event) {
+    event.preventDefault();
+
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !password) {
+      toast.error('Please enter both email ID and password.');
+      return;
+    }
+
+    setLoggingIn(true);
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmedEmail, password }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 400) {
+          setFailedAttempts((prev) => prev + 1);
+        }
+        toast.error(data.error || 'Invalid email or password.');
+        return;
+      }
+
+      setFailedAttempts(0);
+      sessionStorage.setItem(
+        'authSession',
+        JSON.stringify({
+          token: data.token,
+          employee: data.employee,
+        })
+      );
+
+      toast.success(`Welcome, ${data.employee.name}!`);
+      router.push('/welcome');
+    } catch {
+      toast.error('Network error while logging in.');
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  function openForgotModal() {
+    setResetEmail(email.trim().toLowerCase());
+    setForgotOpen(true);
+  }
+
+  async function handleSendResetLink(event) {
+    event.preventDefault();
+
+    const targetEmail = resetEmail.trim().toLowerCase();
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      toast.error('Please enter a valid email address.');
+      return;
+    }
+
+    setSendingReset(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: targetEmail }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to send reset link.');
+        return;
+      }
+
+      toast.success(data.message || 'Password reset link sent to your email.');
+      setForgotOpen(false);
+    } catch {
+      toast.error('Network error while sending reset link.');
+    } finally {
+      setSendingReset(false);
+    }
+  }
+
+  const badgeClass =
+    dbStatus === 'connected'
+      ? 'status-badge status-connected'
+      : dbStatus === 'disconnected'
+        ? 'status-badge status-disconnected'
+        : 'status-badge status-checking';
+
+  const badgeText =
+    dbStatus === 'connected'
+      ? 'MongoDB Connected'
+      : dbStatus === 'disconnected'
+        ? 'MongoDB Disconnected'
+        : 'Checking database...';
+
+  return (
+    <main className="auth-viewport">
+      <div className="auth-shell">
+        <header className="hero-banner hero-banner-compact">
+          <div>
+            <span className="hero-eyebrow">Employee Portal</span>
+            <h1>Welcome Back</h1>
+            <p className="hero-banner-subtitle">Sign in to access your dashboard.</p>
+          </div>
+          <div className={badgeClass} role="status">
+            <span className="status-dot" />
+            {badgeText}
+          </div>
+        </header>
+
+        <section className="card" aria-labelledby="login-heading">
+          <div className="card-title-row">
+            <div>
+              <h2 id="login-heading">Account Login</h2>
+              <p className="card-caption">Enter your registered email ID and password.</p>
+            </div>
+          </div>
+
+          <form onSubmit={handleLogin}>
+            <div className="field-group">
+              <label htmlFor="email">
+                Email ID <span className="required">*</span>
+              </label>
+              <input
+                id="email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                placeholder="name@company.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="field-group">
+              <label htmlFor="password">
+                Password <span className="required">*</span>
+              </label>
+              <div className="password-wrapper">
+                <input
+                  id="password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" className="btn btn-primary btn-full" disabled={loggingIn}>
+              {loggingIn ? 'Signing in...' : 'Login'}
+            </button>
+
+            {failedAttempts >= 2 && (
+              <div style={{ marginTop: '0.85rem', textAlign: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-full"
+                  onClick={openForgotModal}
+                >
+                  Forgot Password?
+                </button>
+              </div>
+            )}
+          </form>
+
+          <div className="auth-divider">New employee?</div>
+
+          <Link href="/signup" className="btn btn-secondary btn-full">
+            Sign Up
+          </Link>
+        </section>
+      </div>
+
+      {forgotOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="forgot-modal-title"
+        >
+          <div className="modal-card" style={{ textAlign: 'left' }}>
+            <h3 id="forgot-modal-title">Reset Password</h3>
+            <p className="modal-subtitle" style={{ marginTop: '0.35rem' }}>
+              Enter your registered email ID and we will send a link to set a new password.
+            </p>
+
+            <form onSubmit={handleSendResetLink}>
+              <div className="field-group">
+                <label htmlFor="reset-email">
+                  Email ID <span className="required">*</span>
+                </label>
+                <input
+                  id="reset-email"
+                  type="email"
+                  placeholder="name@company.com"
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-actions">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  disabled={sendingReset}
+                >
+                  {sendingReset ? 'Sending Link...' : 'Send Reset Link'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setForgotOpen(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
