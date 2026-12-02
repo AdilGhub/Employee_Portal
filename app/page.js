@@ -82,7 +82,7 @@ export default function LoginPage() {
   }
 
   function openForgotModal() {
-    setResetEmail(email.trim().toLowerCase());
+    setResetEmail('');
     setForgotOpen(true);
   }
 
@@ -90,8 +90,14 @@ export default function LoginPage() {
     event.preventDefault();
 
     const targetEmail = resetEmail.trim().toLowerCase();
+    const loginEmail = email.trim().toLowerCase();
     if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
       toast.error('Please enter a valid email address.');
+      return;
+    }
+
+    if (targetEmail !== loginEmail) {
+      toast.error('Invalid email.');
       return;
     }
 
