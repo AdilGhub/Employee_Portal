@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import toast from 'react-hot-toast';
+import { toast } from '../../components/CustomToast';
+import AlertCard from '../../components/AlertCard';
 
 const INITIAL_FORM = {
   employeeId: '',
@@ -23,11 +24,13 @@ export default function SignUpPage() {
   const [dbStatus, setDbStatus] = useState('checking');
   const [otp, setOtp] = useState('');
   const [otpVisible, setOtpVisible] = useState(false);
+  const [otpSecondsLeft, setOtpSecondsLeft] = useState(0);
   const [verifiedEmail, setVerifiedEmail] = useState('');
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [registeredEmployee, setRegisteredEmployee] = useState(null);
+  const [inlineAlert, setInlineAlert] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -56,20 +59,37 @@ export default function SignUpPage() {
     return () => clearTimeout(timer);
   }, [registeredEmployee, router]);
 
+  useEffect(() => {
+    if (!otpVisible || otpSecondsLeft <= 0) return;
+    const timer = setInterval(() => {
+      setOtpSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [otpVisible, otpSecondsLeft]);
+
   const normalizedEmail = form.email.trim().toLowerCase();
   const isEmailVerified = Boolean(verifiedEmail && verifiedEmail === normalizedEmail);
 
   function handleFieldChange(event) {
     const { name, value } = event.target;
-    setForm((prev) => ({ ...prev, [name]: value }));
-    if (name === 'email' && verifiedEmail && value.trim().toLowerCase() !== verifiedEmail) {
+    const nextValue = name === 'phone' ? value.replace(/\D/g, '').slice(0, 10) : value;
+    setForm((prev) => ({ ...prev, [name]: nextValue }));
+    if (name === 'email' && verifiedEmail && nextValue.trim().toLowerCase() !== verifiedEmail) {
       setVerifiedEmail('');
+    }
+    if (name === 'email') {
+      setOtpVisible(false);
+      setOtpSecondsLeft(0);
+      setOtp('');
     }
   }
 
   async function handleSendOtp() {
+    setInlineAlert(null);
     if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      toast.error('Please enter a valid email address first.');
+      const msg = 'Please enter a valid email address first.';
+      setInlineAlert({ variant: 'error', title: 'Invalid Email', message: msg });
+      toast.error(msg);
       return;
     }
 
@@ -83,24 +103,34 @@ export default function SignUpPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        toast.error(data.error || 'Failed to send OTP.');
+        const msg = data.error || 'Failed to send OTP.';
+        setInlineAlert({ variant: 'error', title: 'OTP Error', message: msg });
+        toast.error(msg);
         return;
       }
 
       setVerifiedEmail('');
       setOtp('');
       setOtpVisible(true);
-      toast.success(data.message || 'OTP sent to your email.');
+      setOtpSecondsLeft(60);
+      const msg = data.message || 'OTP sent to your email.';
+      setInlineAlert({ variant: 'success', title: 'OTP Sent', message: msg });
+      toast.success(msg, 'OTP Sent');
     } catch {
-      toast.error('Network error while sending OTP.');
+      const msg = 'Network error while sending OTP.';
+      setInlineAlert({ variant: 'error', title: 'Network Error', message: msg });
+      toast.error(msg);
     } finally {
       setSendingOtp(false);
     }
   }
 
   async function handleVerifyOtp() {
+    setInlineAlert(null);
     if (!/^\d{6}$/.test(otp.trim())) {
-      toast.error('Please enter the 6-digit OTP sent to your email.');
+      const msg = 'Please enter the 6-digit OTP sent to your email.';
+      setInlineAlert({ variant: 'error', title: 'Invalid OTP', message: msg });
+      toast.error(msg);
       return;
     }
 
@@ -114,15 +144,25 @@ export default function SignUpPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        toast.error(data.error || 'Invalid OTP.');
+        const msg = data.error || 'Invalid OTP.';
+        setInlineAlert({ variant: 'error', title: 'Verification Failed', message: msg });
+        toast.error(msg);
         return;
       }
 
       setVerifiedEmail(normalizedEmail);
       setOtpVisible(false);
-      toast.success('Email verified successfully!');
+      setOtpSecondsLeft(0);
+      setInlineAlert({
+        variant: 'success',
+        title: 'Email Verified',
+        message: 'Your email address has been verified.',
+      });
+      toast.success('Email verified successfully!', 'Email Verified');
     } catch {
-      toast.error('Network error while verifying OTP.');
+      const msg = 'Network error while verifying OTP.';
+      setInlineAlert({ variant: 'error', title: 'Network Error', message: msg });
+      toast.error(msg);
     } finally {
       setVerifyingOtp(false);
     }
@@ -130,14 +170,26 @@ export default function SignUpPage() {
 
   async function handleSubmit(event) {
     event.preventDefault();
+    setInlineAlert(null);
+
+    if (!/^\d{10}$/.test(form.phone.trim())) {
+      const msg = 'Mobile number must be exactly 10 digits.';
+      setInlineAlert({ variant: 'error', title: 'Invalid Mobile Number', message: msg });
+      toast.error(msg);
+      return;
+    }
 
     if (!isEmailVerified) {
-      toast.error('Please verify your email address using OTP before saving.');
+      const msg = 'Please verify your email address using OTP before saving.';
+      setInlineAlert({ variant: 'warning', title: 'Verification Required', message: msg });
+      toast.warning(msg, 'Verification Required');
       return;
     }
 
     if (form.password.length < 6) {
-      toast.error('Password must be at least 6 characters.');
+      const msg = 'Password must be at least 6 characters.';
+      setInlineAlert({ variant: 'error', title: 'Weak Password', message: msg });
+      toast.error(msg);
       return;
     }
 
@@ -160,16 +212,19 @@ export default function SignUpPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        toast.error(data.error || 'Failed to save employee.');
+        const msg = data.error || 'Failed to save employee.';
+        setInlineAlert({ variant: 'error', title: 'Save Failed', message: msg });
+        toast.error(msg);
         return;
       }
 
-      toast.success(`Registered! ${data.employee.name} saved.`);
+      toast.success(`Registered! ${data.employee.name} saved.`, 'Registered');
       setRegisteredEmployee(data.employee);
       setForm(INITIAL_FORM);
       setVerifiedEmail('');
       setOtp('');
       setOtpVisible(false);
+      setOtpSecondsLeft(0);
     } catch {
       toast.error('Network error while saving employee.');
     } finally {
@@ -182,6 +237,8 @@ export default function SignUpPage() {
     setVerifiedEmail('');
     setOtp('');
     setOtpVisible(false);
+    setOtpSecondsLeft(0);
+    setInlineAlert(null);
   }
 
   const badgeClass =
@@ -290,8 +347,10 @@ export default function SignUpPage() {
                   id="phone"
                   name="phone"
                   type="tel"
-                  placeholder="e.g. +91 9876543210"
-                  maxLength={20}
+                  inputMode="numeric"
+                  pattern="\d{10}"
+                  placeholder="10-digit mobile number"
+                  maxLength={10}
                   value={form.phone}
                   onChange={handleFieldChange}
                   required
@@ -319,9 +378,15 @@ export default function SignUpPage() {
                   type="button"
                   className="btn btn-secondary"
                   onClick={handleSendOtp}
-                  disabled={sendingOtp}
+                  disabled={sendingOtp || (otpVisible && otpSecondsLeft > 0)}
                 >
-                  {sendingOtp ? 'Sending...' : 'Send OTP'}
+                  {sendingOtp
+                    ? 'Sending...'
+                    : otpVisible && otpSecondsLeft > 0
+                      ? `0:${String(otpSecondsLeft).padStart(2, '0')}`
+                      : otpVisible
+                        ? 'Resend OTP'
+                        : 'Send OTP'}
                 </button>
               </div>
             </div>
@@ -341,15 +406,38 @@ export default function SignUpPage() {
                     placeholder="Enter 6-digit OTP"
                     value={otp}
                     onChange={(e) => setOtp(e.target.value)}
+                    disabled={otpSecondsLeft === 0}
                   />
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={handleVerifyOtp}
-                    disabled={verifyingOtp}
-                  >
-                    {verifyingOtp ? 'Verifying...' : 'Verify OTP'}
-                  </button>
+                  {otpSecondsLeft > 0 ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={handleVerifyOtp}
+                      disabled={verifyingOtp}
+                    >
+                      {verifyingOtp ? 'Verifying...' : 'Verify OTP'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={handleSendOtp}
+                      disabled={sendingOtp}
+                    >
+                      {sendingOtp ? 'Sending...' : 'Resend OTP'}
+                    </button>
+                  )}
+                </div>
+                <div className="otp-timer-row">
+                  {otpSecondsLeft > 0 ? (
+                    <span className="otp-countdown">
+                      OTP expires in 0:{String(otpSecondsLeft).padStart(2, '0')}
+                    </span>
+                  ) : (
+                    <span className="otp-expired">
+                      OTP expired. Click Resend OTP to get a new code.
+                    </span>
+                  )}
                 </div>
               </div>
             )}
@@ -421,6 +509,16 @@ export default function SignUpPage() {
                 required
               />
             </div>
+
+            {inlineAlert && (
+              <AlertCard
+                inline
+                variant={inlineAlert.variant}
+                title={inlineAlert.title}
+                message={inlineAlert.message}
+                onDismiss={() => setInlineAlert(null)}
+              />
+            )}
 
             <div className="form-actions">
               <button type="submit" className="btn btn-primary" disabled={submitting}>

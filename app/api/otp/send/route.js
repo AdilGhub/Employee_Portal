@@ -4,7 +4,7 @@ import { prisma } from '../../../../lib/prisma';
 import { hashOtp, isMailerConfigured, sendOtpEmail } from '../../../../lib/mailer';
 import { EMAIL_REGEX } from '../../../../lib/validation';
 
-const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_TTL_MS = 60 * 1000;
 
 export async function POST(request) {
   try {
@@ -22,6 +22,14 @@ export async function POST(request) {
       return NextResponse.json(
         { error: 'Please enter a valid email address.' },
         { status: 400 }
+      );
+    }
+
+    const existingEmployee = await prisma.employee.findFirst({ where: { email } });
+    if (existingEmployee) {
+      return NextResponse.json(
+        { error: 'An employee already exists with this email.' },
+        { status: 409 }
       );
     }
 

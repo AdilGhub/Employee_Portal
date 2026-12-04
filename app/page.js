@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import toast from 'react-hot-toast';
+import { toast } from '../components/CustomToast';
+import AlertCard from '../components/AlertCard';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,10 +14,10 @@ export default function LoginPage() {
   const [dbStatus, setDbStatus] = useState('checking');
   const [loggingIn, setLoggingIn] = useState(false);
 
-  const [failedAttempts, setFailedAttempts] = useState(0);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [sendingReset, setSendingReset] = useState(false);
+  const [inlineAlert, setInlineAlert] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -39,10 +40,13 @@ export default function LoginPage() {
 
   async function handleLogin(event) {
     event.preventDefault();
+    setInlineAlert(null);
 
     const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail || !password) {
-      toast.error('Please enter both email ID and password.');
+      const msg = 'Please enter both email ID and password.';
+      setInlineAlert({ variant: 'error', title: 'Missing Credentials', message: msg });
+      toast.error(msg);
       return;
     }
 
@@ -56,14 +60,12 @@ export default function LoginPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        if (res.status === 401 || res.status === 400) {
-          setFailedAttempts((prev) => prev + 1);
-        }
-        toast.error(data.error || 'Invalid email or password.');
+        const msg = data.error || 'Invalid email or password.';
+        setInlineAlert({ variant: 'error', title: 'Login Failed', message: msg });
+        toast.error(msg);
         return;
       }
 
-      setFailedAttempts(0);
       sessionStorage.setItem(
         'authSession',
         JSON.stringify({
@@ -96,7 +98,7 @@ export default function LoginPage() {
       return;
     }
 
-    if (targetEmail !== loginEmail) {
+    if (loginEmail && targetEmail !== loginEmail) {
       toast.error('Invalid email.');
       return;
     }
@@ -116,6 +118,11 @@ export default function LoginPage() {
       }
 
       toast.success(data.message || 'Password reset link sent to your email.');
+      setInlineAlert({
+        variant: 'success',
+        title: 'Reset Link Sent',
+        message: data.message || 'Check your email to set a new password.',
+      });
       setForgotOpen(false);
     } catch {
       toast.error('Network error while sending reset link.');
@@ -203,21 +210,29 @@ export default function LoginPage() {
               </div>
             </div>
 
+            {inlineAlert && (
+              <AlertCard
+                inline
+                variant={inlineAlert.variant}
+                title={inlineAlert.title}
+                message={inlineAlert.message}
+                onDismiss={() => setInlineAlert(null)}
+              />
+            )}
+
             <button type="submit" className="btn btn-primary btn-full" disabled={loggingIn}>
               {loggingIn ? 'Signing in...' : 'Login'}
             </button>
 
-            {failedAttempts >= 2 && (
-              <div style={{ marginTop: '0.85rem', textAlign: 'center' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-full"
-                  onClick={openForgotModal}
-                >
-                  Forgot Password?
-                </button>
-              </div>
-            )}
+            <div style={{ marginTop: '0.75rem', textAlign: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-full"
+                onClick={openForgotModal}
+              >
+                Forgot Password?
+              </button>
+            </div>
           </form>
 
           <div className="auth-divider">New employee?</div>

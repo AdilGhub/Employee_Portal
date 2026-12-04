@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
-import toast from 'react-hot-toast';
+import { toast } from '../../components/CustomToast';
+import AlertCard from '../../components/AlertCard';
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -14,22 +15,30 @@ function ResetPasswordForm() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [inlineAlert, setInlineAlert] = useState(null);
 
   async function handleSubmit(event) {
     event.preventDefault();
+    setInlineAlert(null);
 
     if (!token) {
-      toast.error('Invalid or missing reset token.');
+      const msg = 'Invalid or missing reset token.';
+      setInlineAlert({ variant: 'error', title: 'Invalid Link', message: msg });
+      toast.error(msg);
       return;
     }
 
     if (password.length < 6) {
-      toast.error('Password must be at least 6 characters.');
+      const msg = 'Password must be at least 6 characters.';
+      setInlineAlert({ variant: 'error', title: 'Weak Password', message: msg });
+      toast.error(msg);
       return;
     }
 
     if (password !== confirmPassword) {
-      toast.error('Passwords do not match.');
+      const msg = 'Passwords do not match.';
+      setInlineAlert({ variant: 'error', title: 'Mismatch', message: msg });
+      toast.error(msg);
       return;
     }
 
@@ -43,14 +52,18 @@ function ResetPasswordForm() {
       const data = await res.json();
 
       if (!res.ok) {
-        toast.error(data.error || 'Failed to reset password.');
+        const msg = data.error || 'Failed to reset password.';
+        setInlineAlert({ variant: 'error', title: 'Reset Failed', message: msg });
+        toast.error(msg);
         return;
       }
 
-      toast.success('Password reset successfully! Please sign in.');
+      toast.success('Password reset successfully! Please sign in.', 'Password Updated');
       router.push('/');
     } catch {
-      toast.error('Network error while resetting password.');
+      const msg = 'Network error while resetting password.';
+      setInlineAlert({ variant: 'error', title: 'Network Error', message: msg });
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -119,6 +132,16 @@ function ResetPasswordForm() {
               required
             />
           </div>
+
+          {inlineAlert && (
+            <AlertCard
+              inline
+              variant={inlineAlert.variant}
+              title={inlineAlert.title}
+              message={inlineAlert.message}
+              onDismiss={() => setInlineAlert(null)}
+            />
+          )}
 
           <div className="form-actions">
             <button
