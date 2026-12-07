@@ -193,6 +193,13 @@ function createWfhDb({ policies = null } = {}) {
               blackoutDateKeys: ['2026-12-25'],
             },
           ],
+    policyLocks:
+      policies !== null
+        ? policies
+            .filter((p) => p.isActive)
+            .map((p, idx) => ({ id: `plock-${idx + 1}`, lockKey: 'ACTIVE_WFH_POLICY', policyId: p.id }))
+        : [{ id: 'plock-1', lockKey: 'ACTIVE_WFH_POLICY', policyId: IDS.policy1 }],
+    monthlyQuotas: [],
     wfhRequests: [],
     leaveRequests: [],
     balances: [],
@@ -239,6 +246,53 @@ function createWfhDb({ policies = null } = {}) {
           const row = state.policies.find((p) => p.id === where.id);
           Object.assign(row, data, { updatedAt: new Date() });
           return row;
+        },
+      },
+      wfhActivePolicyLock: {
+        create: async ({ data }) => {
+          const clash = state.policyLocks.find((l) => l.lockKey === data.lockKey);
+          if (clash) {
+            const err = new Error('Unique WfhActivePolicyLock violation');
+            err.code = 'P2002';
+            throw err;
+          }
+          const row = { id: `plock-${state.policyLocks.length + 1}`, ...data };
+          state.policyLocks.push(row);
+          return row;
+        },
+        deleteMany: async ({ where }) => {
+          const before = state.policyLocks.length;
+          state.policyLocks = state.policyLocks.filter((l) => l.policyId !== where.policyId);
+          return { count: before - state.policyLocks.length };
+        },
+      },
+      wfhMonthlyQuota: {
+        findUnique: async ({ where }) => {
+          const k = where.employeeId_monthKey;
+          return (
+            state.monthlyQuotas.find((q) => q.employeeId === k.employeeId && q.monthKey === k.monthKey) ||
+            null
+          );
+        },
+        upsert: async ({ where, create }) => {
+          const k = where.employeeId_monthKey;
+          const existing = state.monthlyQuotas.find(
+            (q) => q.employeeId === k.employeeId && q.monthKey === k.monthKey
+          );
+          if (existing) return existing;
+          const row = { id: `quota-${state.monthlyQuotas.length + 1}`, ...create };
+          state.monthlyQuotas.push(row);
+          return row;
+        },
+        updateMany: async ({ where, data }) => {
+          const q = state.monthlyQuotas.find((row) => row.id === where.id && row.version === where.version);
+          if (!q) return { count: 0 };
+          if (where.usedDays?.lte !== undefined && q.usedDays > where.usedDays.lte) return { count: 0 };
+          if (where.usedDays?.gte !== undefined && q.usedDays < where.usedDays.gte) return { count: 0 };
+          if (data.usedDays?.increment) q.usedDays += data.usedDays.increment;
+          if (data.usedDays?.decrement) q.usedDays -= data.usedDays.decrement;
+          q.version += 1;
+          return { count: 1 };
         },
       },
       wfhRequest: {
@@ -330,13 +384,14 @@ function createWfhDb({ policies = null } = {}) {
       },
       employeeTimeSlot: {
         findMany: async ({ where }) =>
-          state.timeSlots.filter(
-            (s) =>
-              s.employeeId === where.employeeId &&
-              s.ownerType === where.ownerType &&
-              s.dateKey >= where.dateKey.gte &&
-              s.dateKey <= where.dateKey.lte
-          ),
+          state.timeSlots.filter((s) => {
+            if (where.employeeId && s.employeeId !== where.employeeId) return false;
+            if (where.ownerType && s.ownerType !== where.ownerType) return false;
+            if (where.ownerId && s.ownerId !== where.ownerId) return false;
+            if (where.dateKey?.gte && !(s.dateKey >= where.dateKey.gte)) return false;
+            if (where.dateKey?.lte && !(s.dateKey <= where.dateKey.lte)) return false;
+            return true;
+          }),
         createMany: async ({ data }) => {
           for (const slot of data) {
             const clash = state.timeSlots.find(
@@ -381,6 +436,8 @@ function createWfhDb({ policies = null } = {}) {
     $transaction: async (fn) => {
       const snapshot = structuredClone({
         policies: state.policies,
+        policyLocks: state.policyLocks,
+        monthlyQuotas: state.monthlyQuotas,
         wfhRequests: state.wfhRequests,
         leaveRequests: state.leaveRequests,
         balances: state.balances,
@@ -850,4 +907,297 @@ test('Audit failure rolls back WFH submission and routes enforce RBAC, CSRF, mal
     ).status,
     400
   );
+});
+
+test('WfhMonthlyQuota lifecycle: withdrawal, rejection, approved/rejected cancellation, HR revocation, no double release, and concurrent contention', async () => {
+  const { state, db } = createWfhDb();
+
+  // 1. Submit 1 day -> quota=1, then withdraw -> quota=0
+  const sub1 = await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-08', endDateKey: '2026-12-08', dayMode: 'FULL_DAY', reason: 'Withdraw test' },
+    },
+    db,
+    async () => {}
+  );
+  assert.equal(sub1.status, 201);
+  assert.equal(state.monthlyQuotas[0].usedDays, 1);
+
+  await withdrawWfhRequest(
+    { requestId: sub1.wfhRequest.id, actorId: IDS.employee, actorRole: 'EMPLOYEE' },
+    db,
+    async () => {}
+  );
+  assert.equal(state.monthlyQuotas[0].usedDays, 0);
+
+  // Double withdrawal does not double release
+  const dblWd = await withdrawWfhRequest(
+    { requestId: sub1.wfhRequest.id, actorId: IDS.employee, actorRole: 'EMPLOYEE' },
+    db,
+    async () => {}
+  );
+  assert.equal(dblWd.status, 400);
+  assert.equal(state.monthlyQuotas[0].usedDays, 0);
+
+  // 2. Submit 1 day -> quota=1, manager rejects -> quota=0
+  const sub2 = await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-09', endDateKey: '2026-12-09', dayMode: 'FULL_DAY', reason: 'Reject test' },
+    },
+    db,
+    async () => {}
+  );
+  assert.equal(state.monthlyQuotas[0].usedDays, 1);
+  await decideWfhRequest(
+    { requestId: sub2.wfhRequest.id, actor: { id: IDS.manager, role: 'MANAGER' }, decision: 'REJECTED', comment: 'No WFH' },
+    db,
+    async () => {}
+  );
+  assert.equal(state.monthlyQuotas[0].usedDays, 0);
+
+  // 3. Submit 2 days -> approve -> request cancellation (quota retained!) -> REJECT_CANCELLATION (quota & slots retained!)
+  const sub3 = await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-10', endDateKey: '2026-12-11', dayMode: 'FULL_DAY', reason: 'Cancel/Revoke' },
+    },
+    db,
+    async () => {}
+  );
+  assert.equal(state.monthlyQuotas[0].usedDays, 2);
+  await decideWfhRequest(
+    { requestId: sub3.wfhRequest.id, actor: { id: IDS.manager, role: 'MANAGER' }, decision: 'APPROVED' },
+    db,
+    async () => {}
+  );
+  await requestWfhCancellation(
+    { requestId: sub3.wfhRequest.id, actorId: IDS.employee, actorRole: 'EMPLOYEE', todayKey: '2026-12-07' },
+    db,
+    async () => {}
+  );
+  assert.equal(state.monthlyQuotas[0].usedDays, 2); // Not released while CANCELLATION_PENDING
+
+  const rejCancel = await decideWfhRequest(
+    { requestId: sub3.wfhRequest.id, actor: { id: IDS.manager, role: 'MANAGER' }, decision: 'REJECT_CANCELLATION', comment: 'Keep WFH' },
+    db,
+    async () => {}
+  );
+  assert.equal(rejCancel.status, 200);
+  assert.equal(rejCancel.wfhRequest.status, 'APPROVED');
+  assert.equal(state.monthlyQuotas[0].usedDays, 2);
+  assert.equal(state.timeSlots.filter((s) => s.ownerId === sub3.wfhRequest.id).length, 4);
+
+  // 4. HR revokes approved request -> quota released to 0 & slots deleted
+  const nonHrRevoke = await revokeApprovedWfhRequest(
+    { requestId: sub3.wfhRequest.id, actor: { id: IDS.manager, role: 'MANAGER' }, comment: 'Nope' },
+    db,
+    async () => {}
+  );
+  assert.equal(nonHrRevoke.status, 403);
+
+  const hrRevoke = await revokeApprovedWfhRequest(
+    { requestId: sub3.wfhRequest.id, actor: { id: IDS.hr, role: 'HR_ADMIN' }, comment: 'All-hands in office' },
+    db,
+    async () => {}
+  );
+  assert.equal(hrRevoke.status, 200);
+  assert.equal(hrRevoke.wfhRequest.status, 'REVOKED');
+  assert.equal(state.monthlyQuotas[0].usedDays, 0);
+  assert.equal(state.timeSlots.length, 0);
+
+  // 5. Concurrent quota contention (WriteConflict P2034 retry -> second fails on quota limit 400)
+  // Fill 3 of 4 days in Dec
+  await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-14', endDateKey: '2026-12-15', dayMode: 'FULL_DAY', reason: '2 days' },
+    },
+    db,
+    async () => {}
+  );
+  await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-16', endDateKey: '2026-12-16', dayMode: 'FULL_DAY', reason: '1 day' },
+    },
+    db,
+    async () => {}
+  );
+  assert.equal(state.monthlyQuotas[0].usedDays, 3);
+
+  // Simulate transient P2034 WriteConflict on first attempt of concurrent request while winner commits 4th day
+  let injectedConflict = false;
+  const origTx = db.$transaction;
+  const contendingDb = {
+    $transaction: async (fn) => {
+      if (!injectedConflict) {
+        injectedConflict = true;
+        // Winner commits Dec 17 (4th day) right before loser retries
+        await submitWfhRequest(
+          {
+            actorId: IDS.employee,
+            todayKey: '2026-12-07',
+            body: { startDateKey: '2026-12-17', endDateKey: '2026-12-17', dayMode: 'FULL_DAY', reason: 'Winner 4th day' },
+          },
+          { $transaction: origTx },
+          async () => {}
+        );
+        const err = new Error('WriteConflict');
+        err.code = 'P2034';
+        throw err;
+      }
+      return origTx(fn);
+    },
+  };
+
+  const loserRes = await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-18', endDateKey: '2026-12-18', dayMode: 'FULL_DAY', reason: 'Loser 5th day' },
+    },
+    contendingDb,
+    async () => {}
+  );
+  assert.equal(loserRes.status, 400);
+  assert.equal(state.monthlyQuotas[0].usedDays, 4); // Never exceeded maxDaysPerMonth=4
+});
+
+test('WfhActivePolicyLock, auto-approve assignedManagerId retention, strict comments, past dates, allowHalfDay=false, and missing schedule', async () => {
+  // 1. Concurrent active policy creation & deactivation releasing lock
+  const { state, db } = createWfhDb({ policies: [] });
+  const p1 = await createWfhPolicy(
+    { actorId: IDS.hr, body: { name: 'Policy 1', isActive: true, maxDaysPerMonth: 4, maxConsecutiveDays: 2 } },
+    db
+  );
+  assert.equal(p1.status, 201);
+  assert.equal(state.policyLocks.length, 1);
+
+  const p2 = await createWfhPolicy(
+    { actorId: IDS.hr, body: { name: 'Policy 2', isActive: true, maxDaysPerMonth: 4, maxConsecutiveDays: 2 } },
+    db
+  );
+  assert.equal(p2.status, 409);
+
+  // Create inactive p3, deactivate p1 (releases lock), activate p3 -> succeeds
+  const p3 = await createWfhPolicy(
+    { actorId: IDS.hr, body: { name: 'Policy 3', isActive: false, maxDaysPerMonth: 4, maxConsecutiveDays: 2 } },
+    db
+  );
+  assert.equal(p3.status, 201);
+  await updateWfhPolicy({ id: p1.policy.id, actorId: IDS.hr, body: { isActive: false } }, db);
+  assert.equal(state.policyLocks.length, 0);
+  const actP3 = await updateWfhPolicy({ id: p3.policy.id, actorId: IDS.hr, body: { isActive: true } }, db);
+  assert.equal(actP3.status, 200);
+  assert.equal(state.policyLocks.length, 1);
+
+  // 2. Auto-approved request retains assignedManagerId, and manager can approve subsequent cancellation!
+  const autoDb = createWfhDb({
+    policies: [
+      {
+        id: IDS.policy1,
+        name: 'Auto Policy',
+        isActive: true,
+        maxDaysPerMonth: 4,
+        maxConsecutiveDays: 2,
+        allowHalfDay: false,
+        requiresApproval: false,
+        allowExceptionWithApproval: false,
+        blackoutDateKeys: [],
+      },
+    ],
+  });
+  const autoSub = await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-10', endDateKey: '2026-12-10', dayMode: 'FULL_DAY', reason: 'Auto WFH' },
+    },
+    autoDb.db,
+    async () => {}
+  );
+  assert.equal(autoSub.status, 201);
+  assert.equal(autoSub.wfhRequest.status, 'APPROVED');
+  assert.equal(autoSub.wfhRequest.assignedManagerId, IDS.manager);
+
+  await requestWfhCancellation(
+    { requestId: autoSub.wfhRequest.id, actorId: IDS.employee, actorRole: 'EMPLOYEE', todayKey: '2026-12-07' },
+    autoDb.db,
+    async () => {}
+  );
+  const mgrCancelApp = await decideWfhRequest(
+    { requestId: autoSub.wfhRequest.id, actor: { id: IDS.manager, role: 'MANAGER' }, decision: 'APPROVE_CANCELLATION' },
+    autoDb.db,
+    async () => {}
+  );
+  assert.equal(mgrCancelApp.status, 200);
+  assert.equal(mgrCancelApp.wfhRequest.status, 'CANCELLED');
+
+  // 3. allowHalfDay: false -> 400
+  const halfBlocked = await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-11', endDateKey: '2026-12-11', dayMode: 'FIRST_HALF', reason: 'Half WFH' },
+    },
+    autoDb.db,
+    async () => {}
+  );
+  assert.equal(halfBlocked.status, 400);
+
+  // 4. Past-date submission -> 400 & past-approved WFH self-cancellation -> 400
+  const pastSub = await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-04', endDateKey: '2026-12-04', dayMode: 'FULL_DAY', reason: 'Past' },
+    },
+    autoDb.db,
+    async () => {}
+  );
+  assert.equal(pastSub.status, 400);
+
+  const subDec10 = await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-10', endDateKey: '2026-12-10', dayMode: 'FULL_DAY', reason: 'Dec 10' },
+    },
+    autoDb.db,
+    async () => {}
+  );
+  const pastSelfCancel = await requestWfhCancellation(
+    { requestId: subDec10.wfhRequest.id, actorId: IDS.employee, actorRole: 'EMPLOYEE', todayKey: '2026-12-10' },
+    autoDb.db,
+    async () => {}
+  );
+  assert.equal(pastSelfCancel.status, 400);
+
+  // 5. Missing WorkSchedulePolicy -> 400
+  autoDb.state.schedules = [];
+  const noSched = await submitWfhRequest(
+    {
+      actorId: IDS.employee,
+      todayKey: '2026-12-07',
+      body: { startDateKey: '2026-12-14', endDateKey: '2026-12-14', dayMode: 'FULL_DAY', reason: 'No sched' },
+    },
+    autoDb.db,
+    async () => {}
+  );
+  assert.equal(noSched.status, 400);
+
+  // 6. Non-string comment in decideWfhRequest -> 400
+  const badComment = await decideWfhRequest(
+    { requestId: subDec10.wfhRequest.id, actor: { id: IDS.manager, role: 'MANAGER' }, decision: 'REJECTED', comment: { bad: true } },
+    autoDb.db,
+    async () => {}
+  );
+  assert.equal(badComment.status, 400);
 });

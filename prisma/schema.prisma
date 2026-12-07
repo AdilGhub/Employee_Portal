@@ -66,6 +66,7 @@ model Employee {
   wfhRequests                WfhRequest[]               @relation("WfhEmployee")
   managedWfhRequests         WfhRequest[]               @relation("WfhAssignedManager")
   decidedWfhRequests         WfhRequest[]               @relation("WfhDecidedBy")
+  wfhMonthlyQuotas           WfhMonthlyQuota[]
   workflowHistoryActions     WorkflowHistory[]          @relation("WorkflowHistoryActor")
   workflowHistoryAssignments WorkflowHistory[]          @relation("WorkflowHistoryAssignedTo")
   executedRollovers          LeaveRolloverRun[]         @relation("RolloverExecutedBy")
@@ -510,16 +511,41 @@ model LeaveCompOffAllocation {
 }
 
 model WfhPolicy {
-  id                         String   @id @default(auto()) @map("_id") @db.ObjectId
-  name                       String   @default("Default WFH Policy")
-  isActive                   Boolean  @default(true)
-  maxDaysPerMonth            Int      @default(4)
-  maxConsecutiveDays         Int      @default(2)
-  allowHalfDay               Boolean  @default(true)
-  requiresApproval           Boolean  @default(true)
-  allowExceptionWithApproval Boolean  @default(false)
+  id                         String               @id @default(auto()) @map("_id") @db.ObjectId
+  name                       String               @default("Default WFH Policy")
+  isActive                   Boolean              @default(true)
+  maxDaysPerMonth            Int                  @default(4)
+  maxConsecutiveDays         Int                  @default(2)
+  allowHalfDay               Boolean              @default(true)
+  requiresApproval           Boolean              @default(true)
+  allowExceptionWithApproval Boolean              @default(false)
   blackoutDateKeys           String[]
-  updatedAt                  DateTime @updatedAt
+  updatedAt                  DateTime             @updatedAt
+
+  activeLock WfhActivePolicyLock?
+}
+
+model WfhActivePolicyLock {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  lockKey   String    @unique
+  policyId  String    @unique @db.ObjectId
+  policy    WfhPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+model WfhMonthlyQuota {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId String   @db.ObjectId
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  monthKey   String
+  usedDays   Float    @default(0)
+  version    Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([employeeId, monthKey])
+  @@index([monthKey])
 }
 
 model WfhRequest {
