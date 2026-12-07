@@ -1,10 +1,34 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '../../../../lib/prisma';
 import { hashPassword } from '../../../../lib/auth';
+import { writeAuditLog } from '../../../../lib/audit';
 import { hashToken } from '../../../../lib/mailer';
+import { consumeRateLimit, getClientIp, verifyCsrf } from '../../../../lib/security';
+
+const RATE_WINDOW_MS = 15 * 60 * 1000;
 
 export async function POST(request) {
+  const csrf = verifyCsrf(request);
+  if (!csrf.ok) {
+    return NextResponse.json({ error: csrf.error }, { status: 403 });
+  }
+
+  const ipAddress = getClientIp(request);
+
   try {
+    const rate = await consumeRateLimit({
+      key: `reset:${ipAddress}`,
+      maxAttempts: 10,
+      windowMs: RATE_WINDOW_MS,
+    });
+
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: `Too many attempts. Try again in ${rate.retryAfterSeconds} seconds.` },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
     const token = String(body.token || '').trim();
     const password = String(body.password || '');
@@ -16,9 +40,9 @@ export async function POST(request) {
       );
     }
 
-    if (password.length < 6 || password.length > 128) {
+    if (password.length < 8 || password.length > 128) {
       return NextResponse.json(
-        { error: 'Password must be between 6 and 128 characters.' },
+        { error: 'Password must be between 8 and 128 characters.' },
         { status: 400 }
       );
     }
@@ -35,7 +59,7 @@ export async function POST(request) {
       );
     }
 
-    const employee = await prisma.employee.findFirst({
+    const employee = await prisma.employee.findUnique({
       where: { email: resetRecord.email },
     });
 
@@ -46,17 +70,37 @@ export async function POST(request) {
       );
     }
 
-    await prisma.employee.update({
-      where: { id: employee.id },
-      data: { passwordHash: hashPassword(password) },
+    const passwordHash = await hashPassword(password);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.employee.update({
+        where: { id: employee.id },
+        data: {
+          passwordHash,
+          tokenVersion: { increment: 1 },
+        },
+      });
+
+      await tx.userSession.deleteMany({
+        where: { employeeId: employee.id },
+      });
+
+      await tx.passwordResetToken.delete({
+        where: { id: resetRecord.id },
+      });
     });
 
-    await prisma.passwordResetToken.delete({
-      where: { id: resetRecord.id },
+    await writeAuditLog({
+      actorId: employee.id,
+      action: 'AUTH_PASSWORD_RESET_COMPLETED',
+      module: 'auth',
+      targetType: 'Employee',
+      targetId: employee.id,
+      ipAddress,
     });
 
     return NextResponse.json({
-      message: 'Password updated successfully. You can now log in.',
+      message: 'Password updated successfully. Previous sessions have been signed out.',
     });
   } catch (err) {
     console.error('Reset password error:', err);

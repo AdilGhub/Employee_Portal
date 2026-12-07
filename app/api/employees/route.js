@@ -1,108 +1,83 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
-import { hashPassword } from '../../../lib/auth';
-import { validateEmployeeInput } from '../../../lib/validation';
+import { provisionEmployeeByAdmin } from '../../../lib/employeeService';
+import { getClientIp, verifyCsrf } from '../../../lib/security';
+import { PUBLIC_DIRECTORY_SELECT, requireAuth, requireRole } from '../../../lib/session';
+import { validateAdminEmployeeCreate } from '../../../lib/validation';
 
-export async function GET() {
+export const dynamic = 'force-dynamic';
+
+export async function GET(request) {
+  const auth = await requireAuth(request);
+  if (auth.errorResponse) {
+    return auth.errorResponse;
+  }
+
   try {
     const employees = await prisma.employee.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      select: {
-        id: true,
-        employeeId: true,
-        name: true,
-        gender: true,
-        email: true,
-        emailVerified: true,
-        phone: true,
-        department: true,
-        address: true,
-        status: true,
-        createdAt: true,
-      },
+      where: { status: 'Active' },
+      orderBy: { name: 'asc' },
+      take: 200,
+      select: PUBLIC_DIRECTORY_SELECT,
     });
     return NextResponse.json({ employees });
   } catch (err) {
-    console.error('Failed to fetch employees:', err);
+    console.error('Failed to fetch employee directory:', err);
     return NextResponse.json(
-      { error: 'Failed to load employees from database.' },
+      { error: 'Failed to load employee directory.' },
       { status: 500 }
     );
   }
 }
 
 export async function POST(request) {
+  const csrf = verifyCsrf(request);
+  if (!csrf.ok) {
+    return NextResponse.json({ error: csrf.error }, { status: 403 });
+  }
+
+  const auth = await requireRole(request, ['HR_ADMIN', 'SUPER_ADMIN']);
+  if (auth.errorResponse) {
+    return auth.errorResponse;
+  }
+
   try {
     const body = await request.json();
-    const validated = validateEmployeeInput(body);
-
+    const validated = validateAdminEmployeeCreate(body);
     if (validated.error) {
       return NextResponse.json({ error: validated.error }, { status: 400 });
     }
 
-    const { employeeId, name, gender, email, phone, department, address, status, password } =
-      validated.data;
-
-    const existingEmail = await prisma.employee.findFirst({ where: { email } });
-    if (existingEmail) {
-      return NextResponse.json(
-        { error: 'An employee with that Email ID already exists.' },
-        { status: 409 }
-      );
-    }
-
-    const otpRecord = await prisma.emailOtp.findUnique({ where: { email } });
-    if (!otpRecord || !otpRecord.verified || otpRecord.expiresAt < new Date()) {
-      return NextResponse.json(
-        { error: 'Please verify your email address with OTP before saving.' },
-        { status: 400 }
-      );
-    }
-
-    const employee = await prisma.employee.create({
-      data: {
-        employeeId,
-        name,
-        gender,
-        email,
-        emailVerified: true,
-        phone,
-        department,
-        address,
-        status,
-        passwordHash: hashPassword(password),
-      },
-      select: {
-        id: true,
-        employeeId: true,
-        name: true,
-        gender: true,
-        email: true,
-        phone: true,
-        department: true,
-        address: true,
-        status: true,
-        createdAt: true,
-      },
+    const result = await provisionEmployeeByAdmin({
+      actor: auth.user,
+      data: validated.data,
+      ipAddress: getClientIp(request),
     });
 
-    await prisma.emailOtp.delete({ where: { id: otpRecord.id } });
+    if (result.error) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
+    }
 
     return NextResponse.json(
-      { message: 'Employee registered successfully.', employee },
+      {
+        message: result.emailSent
+          ? 'Employee created and invitation email sent.'
+          : 'Employee created (SMTP not configured or failed; resend invite when ready).',
+        employee: result.employee,
+        emailSent: result.emailSent,
+      },
       { status: 201 }
     );
   } catch (err) {
     if (err.code === 'P2002') {
       return NextResponse.json(
-        { error: 'An employee with that Employee ID already exists.' },
+        { error: 'An employee with that Employee ID or Email already exists.' },
         { status: 409 }
       );
     }
-    console.error('Failed to save employee:', err);
+    console.error('Failed to create employee:', err);
     return NextResponse.json(
-      { error: 'Failed to save employee.' },
+      { error: 'Failed to create employee.' },
       { status: 500 }
     );
   }

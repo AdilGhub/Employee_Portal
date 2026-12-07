@@ -28,8 +28,8 @@ function ResetPasswordForm() {
       return;
     }
 
-    if (password.length < 6) {
-      const msg = 'Password must be at least 6 characters.';
+    if (password.length < 8) {
+      const msg = 'Password must be at least 8 characters.';
       setInlineAlert({ variant: 'error', title: 'Weak Password', message: msg });
       toast.error(msg);
       return;
@@ -99,8 +99,8 @@ function ResetPasswordForm() {
                 id="new-password"
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="new-password"
-                placeholder="Minimum 6 characters"
-                minLength={6}
+                placeholder="Minimum 8 characters"
+                minLength={8}
                 maxLength={128}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -125,7 +125,7 @@ function ResetPasswordForm() {
               type={showPassword ? 'text' : 'password'}
               autoComplete="new-password"
               placeholder="Re-enter your new password"
-              minLength={6}
+              minLength={8}
               maxLength={128}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}

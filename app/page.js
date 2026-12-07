@@ -66,16 +66,9 @@ export default function LoginPage() {
         return;
       }
 
-      sessionStorage.setItem(
-        'authSession',
-        JSON.stringify({
-          token: data.token,
-          employee: data.employee,
-        })
-      );
-
-      toast.success(`Welcome, ${data.employee.name}!`);
-      router.push('/welcome');
+      toast.success(`Welcome, ${data.user.name}!`);
+      const isAdmin = ['HR_ADMIN', 'FINANCE_ADMIN', 'IT_ADMIN', 'SUPER_ADMIN'].includes(data.user.role);
+      router.push(isAdmin ? '/admin/dashboard' : '/employee/dashboard');
     } catch {
       toast.error('Network error while logging in.');
     } finally {
@@ -117,11 +110,11 @@ export default function LoginPage() {
         return;
       }
 
-      toast.success(data.message || 'Password reset link sent to your email.');
+      toast.success(data.message || 'Password reset link sent.');
       setInlineAlert({
-        variant: 'success',
-        title: 'Reset Link Sent',
-        message: data.message || 'Check your email to set a new password.',
+        variant: 'info',
+        title: 'Reset Request Processed',
+        message: data.message,
       });
       setForgotOpen(false);
     } catch {
@@ -152,7 +145,7 @@ export default function LoginPage() {
           <div>
             <span className="hero-eyebrow">Employee Portal</span>
             <h1>Welcome Back</h1>
-            <p className="hero-banner-subtitle">Sign in to access your dashboard.</p>
+            <p className="hero-banner-subtitle">Sign in with your organization account.</p>
           </div>
           <div className={badgeClass} role="status">
             <span className="status-dot" />
@@ -164,7 +157,7 @@ export default function LoginPage() {
           <div className="card-title-row">
             <div>
               <h2 id="login-heading">Account Login</h2>
-              <p className="card-caption">Enter your registered email ID and password.</p>
+              <p className="card-caption">Authenticated via secure server-side HttpOnly session.</p>
             </div>
           </div>
 
@@ -235,10 +228,10 @@ export default function LoginPage() {
             </div>
           </form>
 
-          <div className="auth-divider">New employee?</div>
+          <div className="auth-divider">Have an HR invitation?</div>
 
-          <Link href="/signup" className="btn btn-secondary btn-full">
-            Sign Up
+          <Link href="/activate" className="btn btn-secondary btn-full">
+            Activate Invited Account
           </Link>
         </section>
       </div>

@@ -1,12 +1,22 @@
 import crypto from 'crypto';
 import { NextResponse } from 'next/server';
-import { prisma } from '../../../../lib/prisma';
-import { hashOtp, isMailerConfigured, sendOtpEmail } from '../../../../lib/mailer';
-import { EMAIL_REGEX } from '../../../../lib/validation';
+import { prisma } from '../../../../lib/prisma.js';
+import { hashOtp, hashToken, isMailerConfigured, sendOtpEmail } from '../../../../lib/mailer.js';
+import { consumeRateLimit, getClientIp, verifyCsrf } from '../../../../lib/security.js';
+import { requireAuth } from '../../../../lib/session.js';
+import { EMAIL_REGEX } from '../../../../lib/validation.js';
 
 const OTP_TTL_MS = 60 * 1000;
+const RATE_WINDOW_MS = 15 * 60 * 1000;
 
 export async function POST(request) {
+  const csrf = verifyCsrf(request);
+  if (!csrf.ok) {
+    return NextResponse.json({ error: csrf.error }, { status: 403 });
+  }
+
+  const ipAddress = getClientIp(request);
+
   try {
     if (!isMailerConfigured) {
       return NextResponse.json(
@@ -17,6 +27,7 @@ export async function POST(request) {
 
     const body = await request.json();
     const email = String(body.email || '').trim().toLowerCase();
+    const inviteToken = String(body.inviteToken || '').trim();
 
     if (!EMAIL_REGEX.test(email)) {
       return NextResponse.json(
@@ -25,12 +36,60 @@ export async function POST(request) {
       );
     }
 
-    const existingEmployee = await prisma.employee.findFirst({ where: { email } });
-    if (existingEmployee) {
+    let authorized = false;
+
+    const auth = await requireAuth(request);
+    if (!auth.errorResponse && auth.user.email === email) {
+      authorized = true;
+    } else if (inviteToken) {
+      const invite = await prisma.invitationToken.findUnique({
+        where: { tokenHash: hashToken(inviteToken) },
+        include: {
+          employee: { select: { email: true, status: true } },
+        },
+      });
+      if (
+        invite &&
+        invite.expiresAt > new Date() &&
+        invite.employee.status === 'Invited' &&
+        invite.employee.email === email
+      ) {
+        authorized = true;
+      }
+    }
+
+    if (!authorized) {
       return NextResponse.json(
-        { error: 'An employee already exists with this email.' },
-        { status: 409 }
+        { error: 'Authentication or valid invitation token is required.' },
+        { status: 401 }
       );
+    }
+
+    const rate = await consumeRateLimit({
+      key: `otp_send:${email}`,
+      maxAttempts: 5,
+      windowMs: RATE_WINDOW_MS,
+    });
+
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: `Too many OTP requests. Try again in ${rate.retryAfterSeconds} seconds.` },
+        { status: 429 }
+      );
+    }
+
+    if (ipAddress !== 'untrusted') {
+      const ipRate = await consumeRateLimit({
+        key: `otp_send_ip:${ipAddress}`,
+        maxAttempts: 15,
+        windowMs: RATE_WINDOW_MS,
+      });
+      if (!ipRate.allowed) {
+        return NextResponse.json(
+          { error: `Too many OTP requests from this network. Try again in ${ipRate.retryAfterSeconds} seconds.` },
+          { status: 429 }
+        );
+      }
     }
 
     const otp = String(crypto.randomInt(100000, 1000000));

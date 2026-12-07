@@ -8,20 +8,91 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model Department {
+  id             String     @id @default(auto()) @map("_id") @db.ObjectId
+  name           String     @unique
+  code           String     @unique
+  headEmployeeId String?    @db.ObjectId
+  isActive       Boolean    @default(true)
+  employees      Employee[]
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+}
+
 model Employee {
-  id            String   @id @default(auto()) @map("_id") @db.ObjectId
-  employeeId    String   @unique
-  name          String
-  gender        String
-  email         String
-  emailVerified Boolean  @default(true)
-  phone         String
-  department    String
-  address       String
-  status        String   @default("Registered")
-  passwordHash  String
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id             String           @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId     String           @unique
+  name           String
+  gender         String
+  email          String           @unique
+  emailVerified  Boolean          @default(false)
+  phone          String
+  department     String
+  departmentId   String?          @db.ObjectId
+  departmentRef  Department?      @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  designation    String?
+  managerId      String?          @db.ObjectId
+  manager        Employee?        @relation("EmployeeHierarchy", fields: [managerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  subordinates   Employee[]       @relation("EmployeeHierarchy")
+  role           String           @default("EMPLOYEE")
+  status         String           @default("Invited")
+  passwordHash   String?
+  tokenVersion   Int              @default(0)
+  joiningDate    DateTime?        @default(now())
+  employmentType String?          @default("Full-Time")
+  workLocation   String?
+  address        String
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  invitationToken            InvitationToken?
+  sessions                   UserSession[]
+  fileAssets                 FileAsset[]
+  notifications              Notification[]
+  auditLogs                  AuditLog[]
+  leaveBalances              LeaveBalance[]
+  leaveBalanceAdjustments    LeaveBalanceAdjustment[]   @relation("LeaveBalanceAdjustedBy")
+  leaveEligibilities         EmployeeLeaveEligibility[] @relation("LeaveEligibilityEmployee")
+  grantedLeaveEligibilities  EmployeeLeaveEligibility[] @relation("LeaveEligibilityGrantedBy")
+  leaveRequests              LeaveRequest[]             @relation("LeaveRequestEmployee")
+  managedLeaveRequests       LeaveRequest[]             @relation("LeaveRequestAssignedManager")
+  decidedLeaveRequests       LeaveRequest[]             @relation("LeaveRequestDecidedBy")
+  timeSlots                  EmployeeTimeSlot[]
+  compOffRequests            CompOffRequest[]           @relation("CompOffEmployee")
+  managedCompOffRequests     CompOffRequest[]           @relation("CompOffAssignedManager")
+  decidedCompOffRequests     CompOffRequest[]           @relation("CompOffDecidedBy")
+  compOffCredits             CompOffCredit[]
+  compOffActiveLocks         CompOffActiveLock[]
+  wfhRequests                WfhRequest[]               @relation("WfhEmployee")
+  managedWfhRequests         WfhRequest[]               @relation("WfhAssignedManager")
+  decidedWfhRequests         WfhRequest[]               @relation("WfhDecidedBy")
+  workflowHistoryActions     WorkflowHistory[]          @relation("WorkflowHistoryActor")
+  workflowHistoryAssignments WorkflowHistory[]          @relation("WorkflowHistoryAssignedTo")
+  executedRollovers          LeaveRolloverRun[]         @relation("RolloverExecutedBy")
+
+  @@index([departmentId])
+  @@index([managerId])
+  @@index([role, status])
+}
+
+model InvitationToken {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId String   @unique @db.ObjectId
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  tokenHash  String   @unique
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+}
+
+model UserSession {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  jti        String   @unique
+  employeeId String   @db.ObjectId
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  @@index([employeeId, expiresAt])
 }
 
 model EmailOtp {
@@ -38,4 +109,494 @@ model PasswordResetToken {
   email     String   @unique
   tokenHash String
   expiresAt DateTime
+}
+
+model AuthRateLimit {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  key       String   @unique
+  count     Int      @default(1)
+  resetAt   DateTime
+  updatedAt DateTime @updatedAt
+}
+
+model FileAsset {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  ownerEmployeeId String   @db.ObjectId
+  owner           Employee @relation(fields: [ownerEmployeeId], references: [id], onDelete: Cascade)
+  module          String
+  storageProvider String
+  storageKey      String   @unique
+  fileUrl         String?
+  originalName    String
+  mimeType        String
+  sizeBytes       Int
+  createdAt       DateTime @default(now())
+
+  leaveRequests   LeaveRequest[]   @relation("LeaveRequestAttachment")
+  compOffRequests CompOffRequest[] @relation("CompOffAttachment")
+
+  @@index([ownerEmployeeId, module])
+}
+
+model Notification {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId String   @db.ObjectId
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  title      String
+  message    String
+  type       String   @default("info")
+  link       String?
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([employeeId, isRead, createdAt])
+}
+
+model AuditLog {
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+  actorId    String?   @db.ObjectId
+  actor      Employee? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  module     String
+  targetType String?
+  targetId   String?
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime  @default(now())
+
+  @@index([module, createdAt])
+  @@index([actorId, createdAt])
+}
+
+// ============================================================================
+// Stage 3: Leave Management Models & Enums
+// ============================================================================
+
+enum LeaveDayMode {
+  FULL_DAY
+  FIRST_HALF
+  SECOND_HALF
+}
+
+enum HalfSlot {
+  AM
+  PM
+}
+
+enum TimeSlotOwnerType {
+  LEAVE_REQUEST
+  WFH_REQUEST
+}
+
+enum LeaveEligibilityMode {
+  ALL
+  EMPLOYMENT_TYPE
+  TENURE
+  HR_ASSIGNED
+}
+
+enum RequestStatus {
+  PENDING_MANAGER
+  PENDING_HR
+  APPROVED
+  CANCELLATION_PENDING
+  WITHDRAWN
+  REJECTED
+  CANCELLED
+  REVOKED
+}
+
+enum CompOffStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum CompOffCreditStatus {
+  ACTIVE
+  CONSUMED
+  EXPIRED
+}
+
+enum CompOffAllocationState {
+  RESERVED
+  CONSUMED
+  RESTORED
+}
+
+enum WorkflowEntityType {
+  LEAVE_REQUEST
+  COMPOFF_REQUEST
+  WFH_REQUEST
+}
+
+enum WorkflowActorRole {
+  EMPLOYEE
+  MANAGER
+  HR_ADMIN
+  SUPER_ADMIN
+  SYSTEM
+}
+
+enum WorkflowAction {
+  SUBMITTED
+  ASSIGNED
+  REASSIGNED
+  APPROVED
+  REJECTED
+  WITHDRAWN
+  CANCELLATION_REQUESTED
+  CANCELLATION_APPROVED
+  CANCELLATION_REJECTED
+  ESCALATED_TO_HR
+  HR_OVERRIDE_APPROVED
+  HR_OVERRIDE_REJECTED
+  HR_REVOKED
+}
+
+enum RolloverRunStatus {
+  PREVIEW
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+enum RolloverItemStatus {
+  PENDING
+  APPLIED
+  FAILED
+}
+
+model WorkSchedulePolicy {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  location    String   @unique
+  weekendDays Int[]
+  isActive    Boolean  @default(true)
+  updatedAt   DateTime @updatedAt
+}
+
+model LeaveType {
+  id                      String               @id @default(auto()) @map("_id") @db.ObjectId
+  code                    String               @unique
+  name                    String
+  description             String?
+  isPaid                  Boolean              @default(true)
+  isActive                Boolean              @default(true)
+  tracksBalance           Boolean              @default(true)
+  usesCreditLedger        Boolean              @default(false)
+  annualAllocation        Float                @default(0)
+  accrualFrequency        String               @default("ANNUAL")
+  allowHalfDay            Boolean              @default(true)
+  allowNegativeBalance    Boolean              @default(false)
+  maxNegativeDays         Float                @default(0)
+  maxConsecutiveDays      Int?
+  carryForwardAllowed     Boolean              @default(false)
+  maxCarryForwardDays     Float                @default(0)
+  countWeekends           Boolean              @default(false)
+  countHolidays           Boolean              @default(false)
+  requiresDocument        Boolean              @default(false)
+  documentThresholdDays   Float?
+  compOffExpiryDays       Int                  @default(90)
+  eligibilityMode         LeaveEligibilityMode @default(ALL)
+  eligibleEmploymentTypes String[]
+  minTenureDays           Int                  @default(0)
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+
+  balances      LeaveBalance[]
+  eligibilities EmployeeLeaveEligibility[]
+  requests      LeaveRequest[]
+  rolloverItems LeaveRolloverItem[]
+}
+
+model EmployeeLeaveEligibility {
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId  String    @db.ObjectId
+  employee    Employee  @relation("LeaveEligibilityEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId String    @db.ObjectId
+  leaveType   LeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+  grantedById String?   @db.ObjectId
+  grantedBy   Employee? @relation("LeaveEligibilityGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+
+  @@unique([employeeId, leaveTypeId])
+  @@index([leaveTypeId])
+}
+
+model LeaveBalance {
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId         String    @db.ObjectId
+  employee           Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId        String    @db.ObjectId
+  leaveType          LeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+  year               Int
+  allocatedDays      Float     @default(0)
+  carriedForwardDays Float     @default(0)
+  adjustedDays       Float     @default(0)
+  usedDays           Float     @default(0)
+  pendingDays        Float     @default(0)
+  availableDays      Float     @default(0)
+  version            Int       @default(0)
+  updatedAt          DateTime  @updatedAt
+
+  adjustments LeaveBalanceAdjustment[]
+
+  @@unique([employeeId, leaveTypeId, year])
+  @@index([employeeId, year])
+}
+
+model LeaveBalanceAdjustment {
+  id             String       @id @default(auto()) @map("_id") @db.ObjectId
+  leaveBalanceId String       @db.ObjectId
+  leaveBalance   LeaveBalance @relation(fields: [leaveBalanceId], references: [id], onDelete: Cascade)
+  adjustedById   String       @db.ObjectId
+  adjustedBy     Employee     @relation("LeaveBalanceAdjustedBy", fields: [adjustedById], references: [id], onDelete: Restrict)
+  deltaDays      Float
+  reason         String
+  createdAt      DateTime     @default(now())
+
+  @@index([leaveBalanceId, createdAt])
+}
+
+model LeaveRequest {
+  id                String        @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId        String        @db.ObjectId
+  employee          Employee      @relation("LeaveRequestEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId       String        @db.ObjectId
+  leaveType         LeaveType     @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  startDateKey      String
+  endDateKey        String
+  dayMode           LeaveDayMode  @default(FULL_DAY)
+  durationDays      Float
+  reason            String
+  attachmentAssetId String?       @db.ObjectId
+  attachmentAsset   FileAsset?    @relation("LeaveRequestAttachment", fields: [attachmentAssetId], references: [id], onDelete: SetNull)
+  status            RequestStatus @default(PENDING_MANAGER)
+  assignedManagerId String?       @db.ObjectId
+  assignedManager   Employee?     @relation("LeaveRequestAssignedManager", fields: [assignedManagerId], references: [id], onDelete: SetNull)
+  decidedById       String?       @db.ObjectId
+  decidedBy         Employee?     @relation("LeaveRequestDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionComment   String?
+  decidedAt         DateTime?
+  cancelledAt       DateTime?
+  version           Int           @default(0)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  yearSplits         LeaveRequestYearSplit[]
+  compOffAllocations LeaveCompOffAllocation[]
+
+  @@index([employeeId, status, startDateKey, endDateKey])
+  @@index([assignedManagerId, status, createdAt])
+  @@index([status, createdAt])
+}
+
+model LeaveRequestYearSplit {
+  id             String       @id @default(auto()) @map("_id") @db.ObjectId
+  leaveRequestId String       @db.ObjectId
+  leaveRequest   LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
+  year           Int
+  days           Float
+
+  @@unique([leaveRequestId, year])
+  @@index([year])
+}
+
+model EmployeeTimeSlot {
+  id         String            @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId String            @db.ObjectId
+  employee   Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  dateKey    String
+  halfSlot   HalfSlot
+  ownerType  TimeSlotOwnerType
+  ownerId    String            @db.ObjectId
+  createdAt  DateTime          @default(now())
+
+  @@unique([employeeId, dateKey, halfSlot])
+  @@index([ownerType, ownerId])
+}
+
+model Holiday {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  name        String
+  dateKey     String
+  year        Int
+  location    String   @default("ALL")
+  isOptional  Boolean  @default(false)
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([dateKey, location])
+  @@index([year, location])
+}
+
+model CompOffRequest {
+  id                String        @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId        String        @db.ObjectId
+  employee          Employee      @relation("CompOffEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  workDateKey       String
+  requestedDays     Float
+  reason            String
+  attachmentAssetId String?       @db.ObjectId
+  attachmentAsset   FileAsset?    @relation("CompOffAttachment", fields: [attachmentAssetId], references: [id], onDelete: SetNull)
+  status            CompOffStatus @default(PENDING)
+  assignedManagerId String?       @db.ObjectId
+  assignedManager   Employee?     @relation("CompOffAssignedManager", fields: [assignedManagerId], references: [id], onDelete: SetNull)
+  decidedById       String?       @db.ObjectId
+  decidedBy         Employee?     @relation("CompOffDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionComment   String?
+  decidedAt         DateTime?
+  version           Int           @default(0)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  activeLock CompOffActiveLock?
+  credit     CompOffCredit?
+
+  @@index([employeeId, status, workDateKey])
+  @@index([assignedManagerId, status, createdAt])
+}
+
+model CompOffActiveLock {
+  id               String         @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId       String         @db.ObjectId
+  employee         Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workDateKey      String
+  compOffRequestId String         @unique @db.ObjectId
+  compOffRequest   CompOffRequest @relation(fields: [compOffRequestId], references: [id], onDelete: Cascade)
+  createdAt        DateTime       @default(now())
+
+  @@unique([employeeId, workDateKey])
+}
+
+model CompOffCredit {
+  id               String              @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId       String              @db.ObjectId
+  employee         Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  compOffRequestId String              @unique @db.ObjectId
+  compOffRequest   CompOffRequest      @relation(fields: [compOffRequestId], references: [id], onDelete: Cascade)
+  earnedDateKey    String
+  expiresAtKey     String
+  daysTotal        Float
+  daysAvailable    Float
+  daysPending      Float               @default(0)
+  daysUsed         Float               @default(0)
+  daysExpired      Float               @default(0)
+  status           CompOffCreditStatus @default(ACTIVE)
+  version          Int                 @default(0)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  allocations LeaveCompOffAllocation[]
+
+  @@index([employeeId, status, expiresAtKey])
+}
+
+model LeaveCompOffAllocation {
+  id              String                 @id @default(auto()) @map("_id") @db.ObjectId
+  leaveRequestId  String                 @db.ObjectId
+  leaveRequest    LeaveRequest           @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
+  compOffCreditId String                 @db.ObjectId
+  compOffCredit   CompOffCredit          @relation(fields: [compOffCreditId], references: [id], onDelete: Restrict)
+  days            Float
+  state           CompOffAllocationState @default(RESERVED)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  @@index([leaveRequestId])
+  @@index([compOffCreditId])
+}
+
+model WfhPolicy {
+  id                         String   @id @default(auto()) @map("_id") @db.ObjectId
+  name                       String   @default("Default WFH Policy")
+  isActive                   Boolean  @default(true)
+  maxDaysPerMonth            Int      @default(4)
+  maxConsecutiveDays         Int      @default(2)
+  allowHalfDay               Boolean  @default(true)
+  requiresApproval           Boolean  @default(true)
+  allowExceptionWithApproval Boolean  @default(false)
+  blackoutDateKeys           String[]
+  updatedAt                  DateTime @updatedAt
+}
+
+model WfhRequest {
+  id                String        @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId        String        @db.ObjectId
+  employee          Employee      @relation("WfhEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  startDateKey      String
+  endDateKey        String
+  dayMode           LeaveDayMode  @default(FULL_DAY)
+  durationDays      Float
+  reason            String
+  status            RequestStatus @default(PENDING_MANAGER)
+  assignedManagerId String?       @db.ObjectId
+  assignedManager   Employee?     @relation("WfhAssignedManager", fields: [assignedManagerId], references: [id], onDelete: SetNull)
+  decidedById       String?       @db.ObjectId
+  decidedBy         Employee?     @relation("WfhDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionComment   String?
+  decidedAt         DateTime?
+  version           Int           @default(0)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([employeeId, status, startDateKey, endDateKey])
+  @@index([assignedManagerId, status, createdAt])
+}
+
+model WorkflowHistory {
+  id           String             @id @default(auto()) @map("_id") @db.ObjectId
+  entityType   WorkflowEntityType
+  entityId     String             @db.ObjectId
+  actorId      String?            @db.ObjectId
+  actor        Employee?          @relation("WorkflowHistoryActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorRole    WorkflowActorRole
+  action       WorkflowAction
+  fromStatus   String?
+  toStatus     String?
+  assignedToId String?            @db.ObjectId
+  assignedTo   Employee?          @relation("WorkflowHistoryAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  comment      String?
+  createdAt    DateTime           @default(now())
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+}
+
+model LeaveRolloverRun {
+  id             String            @id @default(auto()) @map("_id") @db.ObjectId
+  idempotencyKey String            @unique
+  fromYear       Int
+  toYear         Int
+  status         RolloverRunStatus @default(PREVIEW)
+  executedById   String?           @db.ObjectId
+  executedBy     Employee?         @relation("RolloverExecutedBy", fields: [executedById], references: [id], onDelete: SetNull)
+  totalItems     Int               @default(0)
+  appliedItems   Int               @default(0)
+  failedItems    Int               @default(0)
+  previewSummary Json?
+  completedAt    DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  items LeaveRolloverItem[]
+}
+
+model LeaveRolloverItem {
+  id                 String             @id @default(auto()) @map("_id") @db.ObjectId
+  rolloverRunId      String             @db.ObjectId
+  rolloverRun        LeaveRolloverRun   @relation(fields: [rolloverRunId], references: [id], onDelete: Cascade)
+  employeeId         String             @db.ObjectId
+  leaveTypeId        String             @db.ObjectId
+  leaveType          LeaveType          @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  carriedForwardDays Float
+  allocatedDays      Float
+  status             RolloverItemStatus @default(PENDING)
+  errorMessage       String?
+  appliedAt          DateTime?
+
+  @@unique([rolloverRunId, employeeId, leaveTypeId])
+  @@index([rolloverRunId, status])
 }
