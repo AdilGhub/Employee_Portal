@@ -10,6 +10,9 @@ export default async function AdminPortalLayout({ children }) {
   if (!user) {
     redirect('/');
   }
+  if (user.role === 'DEMO_VIEWER') {
+    redirect('/demo');
+  }
 
   if (!isAdminRole(user.role)) {
     redirect('/unauthorized');

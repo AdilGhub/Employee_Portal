@@ -88,6 +88,10 @@ function createInMemoryRolloverDb(seed = {}) {
     if (!where) return true;
     for (const [k, v] of Object.entries(where)) {
       if (v === undefined) continue;
+      if (k === 'OR' && Array.isArray(v)) {
+        if (!v.some((sub) => matchWhere(row, sub))) return false;
+        continue;
+      }
       if (k === 'employeeId_leaveTypeId_year') {
         if (
           row.employeeId !== v.employeeId ||
@@ -108,9 +112,21 @@ function createInMemoryRolloverDb(seed = {}) {
         }
         continue;
       }
-      if (v && typeof v === 'object' && !Array.isArray(v)) {
+      if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
         if ('in' in v && !v.in.includes(row[k])) return false;
         if ('not' in v && row[k] === v.not) return false;
+        if ('lte' in v) {
+          if (row[k] == null) return false;
+          const rowVal = row[k] instanceof Date ? row[k].getTime() : row[k];
+          const cmpVal = v.lte instanceof Date ? v.lte.getTime() : v.lte;
+          if (!(rowVal <= cmpVal)) return false;
+        }
+        if ('gt' in v) {
+          if (row[k] == null) return false;
+          const rowVal = row[k] instanceof Date ? row[k].getTime() : row[k];
+          const cmpVal = v.gt instanceof Date ? v.gt.getTime() : v.gt;
+          if (!(rowVal > cmpVal)) return false;
+        }
         continue;
       }
       if (row[k] !== v) return false;
@@ -191,13 +207,14 @@ function createInMemoryRolloverDb(seed = {}) {
           return { ...created };
         },
         async updateMany({ where, data }) {
+          const matches = txState.leaveBalances.filter((b) => matchWhere(b, where));
           if (
             txState.failOnBalanceUpdateForEmployeeId &&
-            where.employeeId === txState.failOnBalanceUpdateForEmployeeId
+            (where.employeeId === txState.failOnBalanceUpdateForEmployeeId ||
+              matches.some((b) => b.employeeId === txState.failOnBalanceUpdateForEmployeeId))
           ) {
             throw new Error('Simulated balance update failure');
           }
-          const matches = txState.leaveBalances.filter((b) => matchWhere(b, where));
           for (const row of matches) {
             applyUpdateData(row, data);
           }
@@ -257,6 +274,17 @@ function createInMemoryRolloverDb(seed = {}) {
       },
       leaveRolloverItem: {
         async create({ data }) {
+          const dup = txState.leaveRolloverItems.find(
+            (i) =>
+              i.rolloverRunId === data.rolloverRunId &&
+              i.employeeId === data.employeeId &&
+              i.leaveTypeId === data.leaveTypeId
+          );
+          if (dup) {
+            const err = new Error('Unique constraint failed on rollover item');
+            err.code = 'P2002';
+            throw err;
+          }
           const created = {
             id: data.id || nextId(),
             status: 'PENDING',
@@ -272,6 +300,17 @@ function createInMemoryRolloverDb(seed = {}) {
         async createMany({ data }) {
           const list = Array.isArray(data) ? data : [];
           for (const item of list) {
+            const dup = txState.leaveRolloverItems.find(
+              (i) =>
+                i.rolloverRunId === item.rolloverRunId &&
+                i.employeeId === item.employeeId &&
+                i.leaveTypeId === item.leaveTypeId
+            );
+            if (dup) {
+              const err = new Error('Unique constraint failed on rollover item');
+              err.code = 'P2002';
+              throw err;
+            }
             txState.leaveRolloverItems.push({
               id: item.id || nextId(),
               status: 'PENDING',
@@ -284,8 +323,11 @@ function createInMemoryRolloverDb(seed = {}) {
           }
           return { count: list.length };
         },
-        async findMany({ where, take, skip } = {}) {
+        async findMany({ where, orderBy, take, skip } = {}) {
           let rows = txState.leaveRolloverItems.filter((i) => matchWhere(i, where));
+          if (orderBy?.id === 'asc') {
+            rows.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+          }
           if (typeof skip === 'number') rows = rows.slice(skip);
           if (typeof take === 'number') rows = rows.slice(0, take);
           return rows.map((i) => ({
@@ -861,23 +903,19 @@ test('executeAnnualRollover rolls back failed item atomically and resumeAnnualRo
 
 test('concurrent run creation returns 409 on idempotencyKey P2002', async () => {
   const { db } = createInMemoryRolloverDb(buildStandardSeed());
-  const origTx = db.$transaction;
-  db.$transaction = async (fn) =>
-    origTx(async (tx) => {
-      tx.leaveRolloverRun.create = async () => {
-        const err = new Error('Unique constraint failed');
-        err.code = 'P2002';
-        throw err;
-      };
-      return fn(tx);
-    });
+  const origCreate = db.leaveRolloverRun.create;
+  db.leaveRolloverRun.create = async () => {
+    const err = new Error('Unique constraint failed');
+    err.code = 'P2002';
+    throw err;
+  };
   const res = await executeAnnualRollover(
     { sourceYear: 2025, targetYear: 2026, confirm: true, actorId: IDS.hr, todayKey: '2026-01-02' },
     db,
     async () => {}
   );
   assert.equal(res.status, 409);
-  db.$transaction = origTx;
+  db.leaveRolloverRun.create = origCreate;
 });
 
 test('Rollover API routes enforce RBAC, CSRF, JSON/ObjectId/status validation', async () => {
@@ -898,6 +936,7 @@ test('Rollover API routes enforce RBAC, CSRF, JSON/ObjectId/status validation', 
     runUpdate: prisma.leaveRolloverRun.update,
     runUpdateMany: prisma.leaveRolloverRun.updateMany,
     itemCreate: prisma.leaveRolloverItem.create,
+    itemCreateMany: prisma.leaveRolloverItem.createMany,
     itemFindMany: prisma.leaveRolloverItem.findMany,
     itemCount: prisma.leaveRolloverItem.count,
     itemUpdate: prisma.leaveRolloverItem.update,
@@ -938,6 +977,7 @@ test('Rollover API routes enforce RBAC, CSRF, JSON/ObjectId/status validation', 
   prisma.leaveRolloverRun.update = db.leaveRolloverRun.update;
   prisma.leaveRolloverRun.updateMany = db.leaveRolloverRun.updateMany;
   prisma.leaveRolloverItem.create = db.leaveRolloverItem.create;
+  prisma.leaveRolloverItem.createMany = db.leaveRolloverItem.createMany;
   prisma.leaveRolloverItem.findMany = db.leaveRolloverItem.findMany;
   prisma.leaveRolloverItem.count = db.leaveRolloverItem.count;
   prisma.leaveRolloverItem.update = db.leaveRolloverItem.update;
@@ -1080,6 +1120,7 @@ test('Rollover API routes enforce RBAC, CSRF, JSON/ObjectId/status validation', 
     prisma.leaveRolloverRun.update = saved.runUpdate;
     prisma.leaveRolloverRun.updateMany = saved.runUpdateMany;
     prisma.leaveRolloverItem.create = saved.itemCreate;
+    prisma.leaveRolloverItem.createMany = saved.itemCreateMany;
     prisma.leaveRolloverItem.findMany = saved.itemFindMany;
     prisma.leaveRolloverItem.count = saved.itemCount;
     prisma.leaveRolloverItem.update = saved.itemUpdate;
@@ -1088,4 +1129,586 @@ test('Rollover API routes enforce RBAC, CSRF, JSON/ObjectId/status validation', 
     prisma.notification.create = saved.notifCreate;
     prisma.$transaction = saved.tx;
   }
+});
+
+test('P2002 target-balance creation race recovers and applies rollover credit exactly once', async () => {
+  const seed = {
+    employees: [
+      {
+        id: IDS.employee,
+        name: 'Alice Worker',
+        email: 'alice@example.com',
+        employeeId: 'EMP-001',
+        role: 'EMPLOYEE',
+        status: 'Active',
+        employmentType: 'Full-Time',
+        joiningDate: new Date('2023-01-15T00:00:00Z'),
+        tokenVersion: 1,
+      },
+    ],
+    leaveTypes: [
+      {
+        id: IDS.annualType,
+        code: 'ANNUAL',
+        name: 'Annual Leave',
+        isPaid: true,
+        isActive: true,
+        tracksBalance: true,
+        usesCreditLedger: false,
+        annualAllocation: 24,
+        carryForwardAllowed: true,
+        maxCarryForwardDays: 10,
+        eligibilityMode: 'ALL',
+        eligibleEmploymentTypes: [],
+        minTenureDays: 0,
+      },
+    ],
+    leaveBalances: [
+      {
+        id: 'bal-alice-2025',
+        employeeId: IDS.employee,
+        leaveTypeId: IDS.annualType,
+        year: 2025,
+        allocatedDays: 24,
+        carriedForwardDays: 0,
+        adjustedDays: 0,
+        usedDays: 14,
+        pendingDays: 0,
+        availableDays: 10,
+        version: 1,
+      },
+    ],
+  };
+
+  const { state, db } = createInMemoryRolloverDb(seed);
+  const origTx = db.$transaction;
+  let injectedRace = false;
+
+  db.$transaction = async (fn) =>
+    origTx(async (tx) => {
+      const origCreate = tx.leaveBalance.create;
+      tx.leaveBalance.create = async (args) => {
+        if (!injectedRace && args.data.year === 2026) {
+          injectedRace = true;
+          // Simulate another concurrent operation inserting the 2026 balance between lookup and create
+          await origCreate({
+            data: {
+              id: 'bal-alice-2026-concurrent',
+              employeeId: IDS.employee,
+              leaveTypeId: IDS.annualType,
+              year: 2026,
+              allocatedDays: 24,
+              carriedForwardDays: 0,
+              adjustedDays: 2,
+              usedDays: 1,
+              pendingDays: 3,
+              availableDays: 22,
+              version: 5,
+            },
+          });
+          // Now calling origCreate triggers P2002
+        }
+        return origCreate(args);
+      };
+      return fn(tx);
+    });
+
+  const res = await executeAnnualRollover(
+    { sourceYear: 2025, targetYear: 2026, confirm: true, actorId: IDS.hr, todayKey: '2026-01-05' },
+    db,
+    async () => {}
+  );
+  assert.equal(res.status, 200);
+  assert.equal(injectedRace, true);
+  assert.equal(res.rolloverRun.status, 'COMPLETED');
+
+  const target = state.leaveBalances.find(
+    (b) => b.employeeId === IDS.employee && b.leaveTypeId === IDS.annualType && b.year === 2026
+  );
+  // Exactly once: carriedForwardDays = 10, availableDays = 22 + 10 = 32; allocated/used/pending/adjusted preserved
+  assert.equal(target.allocatedDays, 24);
+  assert.equal(target.adjustedDays, 2);
+  assert.equal(target.usedDays, 1);
+  assert.equal(target.pendingDays, 3);
+  assert.equal(target.carriedForwardDays, 10);
+  assert.equal(target.availableDays, 32);
+  assert.equal(target.version, 6);
+  assert.equal(state.leaveBalanceAdjustments.length, 1);
+  assert.equal(state.leaveBalanceAdjustments[0].deltaDays, 10);
+});
+
+test('Two workers attempting to claim the same run: one wins, second is rejected with 409', async () => {
+  const seed = buildStandardSeed();
+  seed.leaveRolloverRuns = [
+    {
+      id: IDS.run1,
+      idempotencyKey: '2025->2026',
+      fromYear: 2025,
+      toYear: 2026,
+      status: 'FAILED',
+      executedById: IDS.hr,
+      totalItems: 1,
+      appliedItems: 0,
+      failedItems: 1,
+      itemsInitialized: true,
+      lockToken: null,
+      leaseExpiresAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  ];
+  seed.leaveRolloverItems = [
+    {
+      id: '507f1f77bcf86cd799439101',
+      rolloverRunId: IDS.run1,
+      employeeId: IDS.employee,
+      leaveTypeId: IDS.annualType,
+      carriedForwardDays: 10,
+      allocatedDays: 24,
+      status: 'FAILED',
+      errorMessage: 'Transient error',
+      appliedAt: null,
+    },
+  ];
+
+  const { db } = createInMemoryRolloverDb(seed);
+  // Slow down item apply slightly so both workers overlap in claim/execution
+  const origTx = db.$transaction;
+  db.$transaction = async (fn) => {
+    await new Promise((r) => setTimeout(r, 15));
+    return origTx(fn);
+  };
+
+  const [r1, r2] = await Promise.all([
+    resumeAnnualRollover({ runId: IDS.run1, actorId: IDS.hr }, db, async () => {}),
+    resumeAnnualRollover({ runId: IDS.run1, actorId: IDS.superAdmin }, db, async () => {}),
+  ]);
+
+  const statuses = [r1.status, r2.status].sort();
+  assert.deepEqual(statuses, [200, 409]);
+});
+
+test('Resume is rejected while another worker has a valid lease and succeeds after lease expiration', async () => {
+  const nowMs = Date.UTC(2026, 0, 2, 10, 0, 0);
+  const seed = buildStandardSeed();
+  seed.leaveRolloverRuns = [
+    {
+      id: IDS.run1,
+      idempotencyKey: '2025->2026',
+      fromYear: 2025,
+      toYear: 2026,
+      status: 'IN_PROGRESS',
+      executedById: IDS.hr,
+      totalItems: 1,
+      appliedItems: 0,
+      failedItems: 0,
+      itemsInitialized: true,
+      lockToken: 'active-worker-token',
+      leaseExpiresAt: new Date(nowMs + 30_000),
+      createdAt: new Date(nowMs - 10_000),
+      updatedAt: new Date(nowMs - 10_000),
+    },
+  ];
+  seed.leaveRolloverItems = [
+    {
+      id: '507f1f77bcf86cd799439101',
+      rolloverRunId: IDS.run1,
+      employeeId: IDS.employee,
+      leaveTypeId: IDS.annualType,
+      carriedForwardDays: 10,
+      allocatedDays: 24,
+      status: 'PENDING',
+      errorMessage: null,
+      appliedAt: null,
+    },
+  ];
+
+  const { state, db } = createInMemoryRolloverDb(seed);
+
+  // Active lease -> 409
+  const activeRes = await resumeAnnualRollover(
+    { runId: IDS.run1, actorId: IDS.superAdmin, nowFn: () => new Date(nowMs) },
+    db,
+    async () => {}
+  );
+  assert.equal(activeRes.status, 409);
+  assert.match(activeRes.error, /valid lease/i);
+
+  // After lease expires -> 200 and completes
+  const expiredRes = await resumeAnnualRollover(
+    { runId: IDS.run1, actorId: IDS.superAdmin, nowFn: () => new Date(nowMs + 35_000) },
+    db,
+    async () => {}
+  );
+  assert.equal(expiredRes.status, 200);
+  assert.equal(expiredRes.rolloverRun.status, 'COMPLETED');
+  assert.equal(expiredRes.rolloverRun.lockToken, null);
+  assert.equal(expiredRes.rolloverRun.leaseExpiresAt, null);
+  assert.equal(state.leaveRolloverItems[0].status, 'APPLIED');
+});
+
+test('Previous worker cannot finalize after losing lease ownership and lease refreshes during batches', async () => {
+  const seed = buildStandardSeed();
+  const { state, db } = createInMemoryRolloverDb(seed);
+
+  let clockMs = Date.UTC(2026, 0, 2, 10, 0, 0);
+  const leaseObservations = [];
+  const origUpdateMany = db.leaveRolloverRun.updateMany;
+  let batchRefreshCount = 0;
+
+  db.leaveRolloverRun.updateMany = async (args) => {
+    const res = await origUpdateMany(args);
+    if (args.data?.leaseExpiresAt && args.where?.lockToken) {
+      leaseObservations.push(args.data.leaseExpiresAt.getTime());
+      batchRefreshCount += 1;
+      clockMs += 5_000;
+    }
+    return res;
+  };
+
+  // First verify lease refresh across multiple batches (batchSize = 1)
+  const okRun = await executeAnnualRollover(
+    {
+      sourceYear: 2025,
+      targetYear: 2026,
+      confirm: true,
+      actorId: IDS.hr,
+      todayKey: '2026-01-02',
+      batchSize: 1,
+      leaseTtlMs: 20_000,
+      nowFn: () => new Date(clockMs),
+    },
+    db,
+    async () => {}
+  );
+  assert.equal(okRun.status, 200);
+  assert.ok(batchRefreshCount >= 3);
+  assert.ok(leaseObservations[leaseObservations.length - 1] > leaseObservations[0]);
+
+  // Now test old worker losing ownership mid-flight: simulate another worker stealing lockToken
+  const seed2 = buildStandardSeed();
+  seed2.leaveRolloverRuns = [
+    {
+      id: IDS.run1,
+      idempotencyKey: '2025->2026',
+      fromYear: 2025,
+      toYear: 2026,
+      status: 'FAILED',
+      executedById: IDS.hr,
+      totalItems: 2,
+      appliedItems: 0,
+      failedItems: 2,
+      itemsInitialized: true,
+      lockToken: null,
+      leaseExpiresAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  ];
+  seed2.leaveRolloverItems = [
+    {
+      id: '507f1f77bcf86cd799439101',
+      rolloverRunId: IDS.run1,
+      employeeId: IDS.employee,
+      leaveTypeId: IDS.annualType,
+      carriedForwardDays: 10,
+      allocatedDays: 24,
+      status: 'FAILED',
+      errorMessage: 'Old error',
+      appliedAt: null,
+    },
+    {
+      id: '507f1f77bcf86cd799439102',
+      rolloverRunId: IDS.run1,
+      employeeId: IDS.emp2,
+      leaveTypeId: IDS.annualType,
+      carriedForwardDays: 0,
+      allocatedDays: 24,
+      status: 'FAILED',
+      errorMessage: 'Old error',
+      appliedAt: null,
+    },
+  ];
+
+  const { state: s2, db: db2 } = createInMemoryRolloverDb(seed2);
+  let txCount = 0;
+  const origTx2 = db2.$transaction;
+  db2.$transaction = async (fn) => {
+    txCount += 1;
+    const out = await origTx2(fn);
+    if (txCount === 1) {
+      // Simulate lease takeover by another worker after first item
+      s2.leaveRolloverRuns[0].lockToken = 'new-owner-token';
+      s2.leaveRolloverRuns[0].leaseExpiresAt = new Date(Date.now() + 60_000);
+    }
+    return out;
+  };
+
+  const lostRes = await resumeAnnualRollover(
+    { runId: IDS.run1, actorId: IDS.hr, batchSize: 1 },
+    db2,
+    async () => {}
+  );
+  assert.equal(lostRes.status, 409);
+  // Old worker did NOT overwrite status to FAILED or COMPLETED or clear new owner's lockToken
+  assert.equal(s2.leaveRolloverRuns[0].status, 'IN_PROGRESS');
+  assert.equal(s2.leaveRolloverRuns[0].lockToken, 'new-owner-token');
+});
+
+test('More than 25 FAILED items are all processed in bounded batches on resume', async () => {
+  const employees = [];
+  const items = [];
+  for (let i = 1; i <= 30; i++) {
+    const empId = `507f1f77bcf86cd799430${String(i).padStart(3, '0')}`;
+    employees.push({
+      id: empId,
+      name: `Worker ${i}`,
+      email: `worker${i}@example.com`,
+      employeeId: `EMP-${i}`,
+      role: 'EMPLOYEE',
+      status: 'Active',
+      employmentType: 'Full-Time',
+      joiningDate: new Date('2023-01-01T00:00:00Z'),
+      tokenVersion: 1,
+    });
+    items.push({
+      id: `507f1f77bcf86cd799440${String(i).padStart(3, '0')}`,
+      rolloverRunId: IDS.run1,
+      employeeId: empId,
+      leaveTypeId: IDS.annualType,
+      carriedForwardDays: 2,
+      allocatedDays: 20,
+      status: 'FAILED',
+      errorMessage: 'Previous failure',
+      appliedAt: null,
+    });
+  }
+
+  const seed = {
+    employees,
+    leaveTypes: [buildStandardSeed().leaveTypes[0]],
+    leaveBalances: [],
+    leaveRolloverRuns: [
+      {
+        id: IDS.run1,
+        idempotencyKey: '2025->2026',
+        fromYear: 2025,
+        toYear: 2026,
+        status: 'FAILED',
+        executedById: IDS.hr,
+        totalItems: 30,
+        appliedItems: 0,
+        failedItems: 30,
+        itemsInitialized: true,
+        lockToken: null,
+        leaseExpiresAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ],
+    leaveRolloverItems: items,
+  };
+
+  const { state, db } = createInMemoryRolloverDb(seed);
+  const res = await resumeAnnualRollover(
+    { runId: IDS.run1, actorId: IDS.hr, batchSize: 25 },
+    db,
+    async () => {}
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.rolloverRun.status, 'COMPLETED');
+  assert.equal(res.rolloverRun.appliedItems, 30);
+  assert.equal(res.rolloverRun.failedItems, 0);
+  assert.equal(state.leaveBalances.filter((b) => b.year === 2026).length, 30);
+});
+
+test('Interrupted item creation resumes without duplicate items', async () => {
+  const seed = buildStandardSeed();
+  seed.leaveRolloverRuns = [
+    {
+      id: IDS.run1,
+      idempotencyKey: '2025->2026',
+      fromYear: 2025,
+      toYear: 2026,
+      status: 'IN_PROGRESS',
+      executedById: IDS.hr,
+      totalItems: 6,
+      appliedItems: 0,
+      failedItems: 0,
+      itemsInitialized: false,
+      lockToken: 'crashed-worker',
+      leaseExpiresAt: new Date(Date.now() - 5_000),
+      createdAt: new Date(Date.now() - 60_000),
+      updatedAt: new Date(Date.now() - 60_000),
+    },
+  ];
+  // Pre-seed 1 item as if item creation crashed mid-way
+  seed.leaveRolloverItems = [
+    {
+      id: '507f1f77bcf86cd799439101',
+      rolloverRunId: IDS.run1,
+      employeeId: IDS.employee,
+      leaveTypeId: IDS.annualType,
+      carriedForwardDays: 10,
+      allocatedDays: 24,
+      status: 'PENDING',
+      errorMessage: null,
+      appliedAt: null,
+    },
+  ];
+
+  const { state, db } = createInMemoryRolloverDb(seed);
+  const res = await resumeAnnualRollover(
+    { runId: IDS.run1, actorId: IDS.hr, todayKey: '2026-01-02', batchSize: 2 },
+    db,
+    async () => {}
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.rolloverRun.status, 'COMPLETED');
+  assert.equal(res.rolloverRun.itemsInitialized, true);
+  assert.equal(res.rolloverRun.appliedItems, res.rolloverRun.totalItems);
+  // No duplicate (employeeId, leaveTypeId) pairs
+  const keys = new Set(state.leaveRolloverItems.map((i) => `${i.employeeId}:${i.leaveTypeId}`));
+  assert.equal(keys.size, state.leaveRolloverItems.length);
+});
+
+test('Balance update failure rolls back item status, adjustment, and audit log', async () => {
+  const seed = buildStandardSeed();
+  seed.failOnBalanceUpdateForEmployeeId = IDS.employee;
+  seed.leaveBalances.push({
+    id: 'bal-alice-annual-2026-existing',
+    employeeId: IDS.employee,
+    leaveTypeId: IDS.annualType,
+    year: 2026,
+    allocatedDays: 24,
+    carriedForwardDays: 0,
+    adjustedDays: 0,
+    usedDays: 0,
+    pendingDays: 4,
+    availableDays: 20,
+    version: 2,
+  });
+
+  const { state, db } = createInMemoryRolloverDb(seed);
+  const res = await executeAnnualRollover(
+    { sourceYear: 2025, targetYear: 2026, confirm: true, actorId: IDS.hr, todayKey: '2026-01-02' },
+    db,
+    async () => {}
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.rolloverRun.status, 'FAILED');
+
+  const aliceItem = state.leaveRolloverItems.find(
+    (i) => i.employeeId === IDS.employee && i.leaveTypeId === IDS.annualType
+  );
+  assert.equal(aliceItem.status, 'FAILED');
+  assert.match(aliceItem.errorMessage, /Simulated balance update failure/);
+
+  const alice2026 = state.leaveBalances.find(
+    (b) => b.employeeId === IDS.employee && b.leaveTypeId === IDS.annualType && b.year === 2026
+  );
+  // Target balance untouched (allocatedDays, pendingDays, carriedForwardDays, availableDays)
+  assert.equal(alice2026.allocatedDays, 24);
+  assert.equal(alice2026.pendingDays, 4);
+  assert.equal(alice2026.carriedForwardDays, 0);
+  assert.equal(alice2026.availableDays, 20);
+  // No adjustment or item audit log for Alice's failed item
+  assert.equal(
+    state.leaveBalanceAdjustments.some((a) => a.leaveBalanceId === 'bal-alice-annual-2026-existing'),
+    false
+  );
+  assert.equal(
+    state.auditLogs.some(
+      (a) => a.action === 'ADMIN_LEAVE_ROLLOVER_ITEM_APPLIED' && a.targetId === aliceItem.id
+    ),
+    false
+  );
+});
+
+test('Stale worker mid-batch (batchSize > 1) cannot apply or fail item 2 after losing lease ownership', async () => {
+  const seed = buildStandardSeed();
+  seed.leaveRolloverRuns = [
+    {
+      id: IDS.run1,
+      idempotencyKey: '2025->2026',
+      fromYear: 2025,
+      toYear: 2026,
+      status: 'FAILED',
+      executedById: IDS.hr,
+      totalItems: 2,
+      appliedItems: 0,
+      failedItems: 2,
+      itemsInitialized: true,
+      lockToken: null,
+      leaseExpiresAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  ];
+  seed.leaveRolloverItems = [
+    {
+      id: '507f1f77bcf86cd799439101',
+      rolloverRunId: IDS.run1,
+      employeeId: IDS.employee,
+      leaveTypeId: IDS.annualType,
+      carriedForwardDays: 10,
+      allocatedDays: 24,
+      status: 'PENDING',
+      errorMessage: null,
+      appliedAt: null,
+    },
+    {
+      id: '507f1f77bcf86cd799439102',
+      rolloverRunId: IDS.run1,
+      employeeId: IDS.emp2,
+      leaveTypeId: IDS.annualType,
+      carriedForwardDays: 4,
+      allocatedDays: 24,
+      status: 'PENDING',
+      errorMessage: null,
+      appliedAt: null,
+    },
+  ];
+
+  const { state, db } = createInMemoryRolloverDb(seed);
+  const origTx = db.$transaction;
+  let txNumber = 0;
+
+  db.$transaction = async (fn) => {
+    txNumber += 1;
+    const out = await origTx(fn);
+    if (txNumber === 1) {
+      // After item 1 commits, Worker A's lease expires and Worker B reclaims ownership
+      state.leaveRolloverRuns[0].lockToken = 'worker-b-token';
+      state.leaveRolloverRuns[0].leaseExpiresAt = new Date(Date.now() + 60_000);
+    }
+    return out;
+  };
+
+  // batchSize = 2 so Worker A already holds item 2 in its fetched batch when ownership is lost
+  const workerARes = await resumeAnnualRollover(
+    { runId: IDS.run1, actorId: IDS.hr, batchSize: 2 },
+    db,
+    async () => {}
+  );
+
+  assert.equal(workerARes.status, 409);
+  assert.match(workerARes.error, /lease was lost/i);
+
+  // Item 1 committed before lease loss; Item 2 was NOT applied and NOT marked FAILED
+  assert.equal(state.leaveRolloverItems[0].status, 'APPLIED');
+  assert.equal(state.leaveRolloverItems[1].status, 'PENDING');
+  assert.equal(
+    state.leaveBalances.some((b) => b.employeeId === IDS.emp2 && b.year === 2026),
+    false
+  );
+  assert.equal(
+    state.leaveBalanceAdjustments.some((a) => a.deltaDays === 4),
+    false
+  );
+  // Worker B's ownership and lease remain intact
+  assert.equal(state.leaveRolloverRuns[0].status, 'IN_PROGRESS');
+  assert.equal(state.leaveRolloverRuns[0].lockToken, 'worker-b-token');
 });

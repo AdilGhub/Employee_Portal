@@ -29,7 +29,7 @@ export async function PATCH(request, context) {
     if (!parsed.ok) {
       return NextResponse.json({ error: parsed.error }, { status: 400 });
     }
-    comment = parsed.data.comment ?? null;
+    comment = parsed.data.comment ?? parsed.data.reason ?? null;
   }
 
   try {

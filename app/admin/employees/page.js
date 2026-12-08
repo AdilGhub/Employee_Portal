@@ -40,5 +40,5 @@ export default async function AdminEmployeesPage() {
     departmentName: emp.departmentRef?.name || emp.department || 'Unassigned',
   }));
 
-  return <AdminEmployeesClient employees={rows} />;
+  return <AdminEmployeesClient employees={rows} actorRole={user.role} />;
 }

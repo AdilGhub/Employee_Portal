@@ -9,6 +9,9 @@ export default async function EmployeePortalLayout({ children }) {
   if (!user) {
     redirect('/');
   }
+  if (user.role === 'DEMO_VIEWER') {
+    redirect('/demo');
+  }
 
   return (
     <PortalShell portalType="employee" user={user}>

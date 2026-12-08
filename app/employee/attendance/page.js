@@ -1,20 +1,12 @@
-import ModuleScaffold from '../../../components/portal/ModuleScaffold';
+import { redirect } from 'next/navigation';
+import { getServerSessionUser } from '../../../lib/session';
+import EmployeeAttendanceClient from '../../../components/portal/EmployeeAttendanceClient';
 
-export default function EmployeeAttendancePage() {
-  return (
-    <ModuleScaffold
-      title="Attendance Management"
-      subtitle="Check in/out for your shift, review daily logs, and submit regularization requests."
-      breadcrumbs={[
-        { label: 'Employee Portal', href: '/employee/dashboard' },
-        { label: 'Attendance Management' },
-      ]}
-      plannedCapabilities={[
-        'Shift check-in and check-out with geofence & selfie verification',
-        'Daily and monthly attendance log timeline',
-        'Single open-session enforcement per employee',
-        'Regularization and missed-punch request workflow',
-      ]}
-    />
-  );
+export const dynamic = 'force-dynamic';
+
+export default async function EmployeeAttendancePage() {
+  const user = await getServerSessionUser();
+  if (!user) redirect('/');
+
+  return <EmployeeAttendanceClient user={user} />;
 }

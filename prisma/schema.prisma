@@ -13,9 +13,11 @@ model Department {
   name           String     @unique
   code           String     @unique
   headEmployeeId String?    @db.ObjectId
-  isActive       Boolean    @default(true)
-  employees      Employee[]
-  createdAt      DateTime   @default(now())
+  isActive         Boolean           @default(true)
+  isDemo           Boolean           @default(false)
+  employees        Employee[]
+  shiftAssignments ShiftAssignment[] @relation("ShiftAssignmentDepartment")
+  createdAt        DateTime          @default(now())
   updatedAt      DateTime   @updatedAt
 }
 
@@ -42,6 +44,7 @@ model Employee {
   employmentType String?          @default("Full-Time")
   workLocation   String?
   address        String
+  isDemo         Boolean          @default(false)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
@@ -70,10 +73,22 @@ model Employee {
   workflowHistoryActions     WorkflowHistory[]          @relation("WorkflowHistoryActor")
   workflowHistoryAssignments WorkflowHistory[]          @relation("WorkflowHistoryAssignedTo")
   executedRollovers          LeaveRolloverRun[]         @relation("RolloverExecutedBy")
+  shiftAssignments           ShiftAssignment[]          @relation("ShiftAssignmentEmployee")
+  attendanceRecords          AttendanceRecord[]         @relation("AttendanceEmployee")
+  attendanceRegularizations  AttendanceRegularization[] @relation("RegularizationEmployee")
+  managedRegularizations     AttendanceRegularization[] @relation("RegularizationAssignedManager")
+  decidedRegularizations     AttendanceRegularization[] @relation("RegularizationDecidedBy")
+  salaryStructures           SalaryStructure[]          @relation("SalaryStructureEmployee")
+  financialProfile           EmployeeFinancialProfile?  @relation("FinancialProfileEmployee")
+  payrollRunItems            PayrollRunItem[]           @relation("PayrollItemEmployee")
+  payslips                   Payslip[]                  @relation("PayslipEmployee")
+  payrollAdjustments         PayrollAdjustment[]        @relation("PayrollAdjustmentEmployee")
+  taxDeclarations            TaxDeclaration[]           @relation("TaxDeclarationEmployee")
 
   @@index([departmentId])
   @@index([managerId])
   @@index([role, status])
+  @@index([isDemo])
 }
 
 model InvitationToken {
@@ -131,10 +146,13 @@ model FileAsset {
   originalName    String
   mimeType        String
   sizeBytes       Int
+  expiresAt       DateTime?
   createdAt       DateTime @default(now())
 
-  leaveRequests   LeaveRequest[]   @relation("LeaveRequestAttachment")
-  compOffRequests CompOffRequest[] @relation("CompOffAttachment")
+  leaveRequests       LeaveRequest[]     @relation("LeaveRequestAttachment")
+  compOffRequests     CompOffRequest[]   @relation("CompOffAttachment")
+  attendanceCheckIns  AttendanceRecord[] @relation("AttendanceCheckInSelfie")
+  attendanceCheckOuts AttendanceRecord[] @relation("AttendanceCheckOutSelfie")
 
   @@index([ownerEmployeeId, module])
 }
@@ -230,6 +248,7 @@ enum WorkflowEntityType {
   LEAVE_REQUEST
   COMPOFF_REQUEST
   WFH_REQUEST
+  ATTENDANCE_REGULARIZATION
 }
 
 enum WorkflowActorRole {
@@ -299,16 +318,20 @@ model LeaveType {
   requiresDocument        Boolean              @default(false)
   documentThresholdDays   Float?
   compOffExpiryDays       Int                  @default(90)
+  compOffRequireAttendance Boolean             @default(false)
+  compOffMinWorkMinutes   Int?
   eligibilityMode         LeaveEligibilityMode @default(ALL)
   eligibleEmploymentTypes String[]
   minTenureDays           Int                  @default(0)
+  isDemo                  Boolean              @default(false)
   createdAt               DateTime             @default(now())
   updatedAt               DateTime             @updatedAt
 
-  balances      LeaveBalance[]
-  eligibilities EmployeeLeaveEligibility[]
-  requests      LeaveRequest[]
-  rolloverItems LeaveRolloverItem[]
+  balances       LeaveBalance[]
+  eligibilities  EmployeeLeaveEligibility[]
+  requests       LeaveRequest[]
+  rolloverItems  LeaveRolloverItem[]
+  accrualEntries LeaveAccrualEntry[]
 }
 
 model EmployeeLeaveEligibility {
@@ -339,9 +362,11 @@ model LeaveBalance {
   pendingDays        Float     @default(0)
   availableDays      Float     @default(0)
   version            Int       @default(0)
+  isDemo             Boolean   @default(false)
   updatedAt          DateTime  @updatedAt
 
-  adjustments LeaveBalanceAdjustment[]
+  adjustments    LeaveBalanceAdjustment[]
+  accrualEntries LeaveAccrualEntry[]
 
   @@unique([employeeId, leaveTypeId, year])
   @@index([employeeId, year])
@@ -358,6 +383,24 @@ model LeaveBalanceAdjustment {
   createdAt      DateTime     @default(now())
 
   @@index([leaveBalanceId, createdAt])
+}
+
+model LeaveAccrualEntry {
+  id             String       @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId     String       @db.ObjectId
+  leaveTypeId    String       @db.ObjectId
+  leaveType      LeaveType    @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+  leaveBalanceId String       @db.ObjectId
+  leaveBalance   LeaveBalance @relation(fields: [leaveBalanceId], references: [id], onDelete: Cascade)
+  year           Int
+  month          Int
+  periodKey      String
+  accruedDays    Float
+  triggeredById  String?      @db.ObjectId
+  createdAt      DateTime     @default(now())
+
+  @@unique([employeeId, leaveTypeId, periodKey])
+  @@index([periodKey])
 }
 
 model LeaveRequest {
@@ -382,6 +425,7 @@ model LeaveRequest {
   decidedAt         DateTime?
   cancelledAt       DateTime?
   version           Int           @default(0)
+  isDemo            Boolean       @default(false)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -447,9 +491,15 @@ model CompOffRequest {
   assignedManager   Employee?     @relation("CompOffAssignedManager", fields: [assignedManagerId], references: [id], onDelete: SetNull)
   decidedById       String?       @db.ObjectId
   decidedBy         Employee?     @relation("CompOffDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
-  decisionComment   String?
-  decidedAt         DateTime?
-  version           Int           @default(0)
+  decisionComment       String?
+  decidedAt             DateTime?
+  attendanceVerified    Boolean       @default(false)
+  workedMinutesSnapshot Int?
+  hrOverrideUsed        Boolean       @default(false)
+  hrOverrideReason      String?
+  hrOverrideById        String?       @db.ObjectId
+  version               Int           @default(0)
+  isDemo            Boolean       @default(false)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -562,9 +612,15 @@ model WfhRequest {
   assignedManager   Employee?     @relation("WfhAssignedManager", fields: [assignedManagerId], references: [id], onDelete: SetNull)
   decidedById       String?       @db.ObjectId
   decidedBy         Employee?     @relation("WfhDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
-  decisionComment   String?
-  decidedAt         DateTime?
-  version           Int           @default(0)
+  decisionComment       String?
+  decidedAt             DateTime?
+  attendanceVerified    Boolean       @default(false)
+  workedMinutesSnapshot Int?
+  hrOverrideUsed        Boolean       @default(false)
+  hrOverrideReason      String?
+  hrOverrideById        String?       @db.ObjectId
+  version               Int           @default(0)
+  isDemo            Boolean       @default(false)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -592,20 +648,23 @@ model WorkflowHistory {
 }
 
 model LeaveRolloverRun {
-  id             String            @id @default(auto()) @map("_id") @db.ObjectId
-  idempotencyKey String            @unique
-  fromYear       Int
-  toYear         Int
-  status         RolloverRunStatus @default(PREVIEW)
-  executedById   String?           @db.ObjectId
-  executedBy     Employee?         @relation("RolloverExecutedBy", fields: [executedById], references: [id], onDelete: SetNull)
-  totalItems     Int               @default(0)
-  appliedItems   Int               @default(0)
-  failedItems    Int               @default(0)
-  previewSummary Json?
-  completedAt    DateTime?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
+  id               String            @id @default(auto()) @map("_id") @db.ObjectId
+  idempotencyKey   String            @unique
+  fromYear         Int
+  toYear           Int
+  status           RolloverRunStatus @default(PREVIEW)
+  executedById     String?           @db.ObjectId
+  executedBy       Employee?         @relation("RolloverExecutedBy", fields: [executedById], references: [id], onDelete: SetNull)
+  totalItems       Int               @default(0)
+  appliedItems     Int               @default(0)
+  failedItems      Int               @default(0)
+  previewSummary   Json?
+  itemsInitialized Boolean           @default(false)
+  lockToken        String?
+  leaseExpiresAt   DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   items LeaveRolloverItem[]
 }
@@ -625,4 +684,494 @@ model LeaveRolloverItem {
 
   @@unique([rolloverRunId, employeeId, leaveTypeId])
   @@index([rolloverRunId, status])
+}
+
+enum AttendanceStatus {
+  PRESENT
+  HALF_DAY
+  ABSENT
+  LATE
+  EARLY_DEPARTURE
+  INCOMPLETE
+  ON_LEAVE
+  WFH
+  WEEKLY_OFF
+  HOLIDAY
+}
+
+enum AttendanceSource {
+  WEB
+  MOBILE_WEB
+  REGULARIZATION
+  HR_ADMIN
+}
+
+enum GeoValidationStatus {
+  NOT_REQUIRED
+  VERIFIED
+  OUTSIDE_GEOFENCE
+  MISSING_LOCATION
+  POOR_ACCURACY
+}
+
+enum RegularizationType {
+  MISSED_CHECK_IN
+  MISSED_CHECK_OUT
+  INCORRECT_TIMESTAMP
+  LOCATION_EXCEPTION
+  OTHER
+}
+
+enum RegularizationStatus {
+  PENDING_MANAGER
+  PENDING_HR
+  APPROVED
+  REJECTED
+  WITHDRAWN
+  CANCELLED
+}
+
+enum ShiftAssignmentScope {
+  EMPLOYEE
+  DEPARTMENT
+}
+
+model AttendancePolicy {
+  id                         String   @id @default(auto()) @map("_id") @db.ObjectId
+  name                       String   @unique
+  isActive                   Boolean  @default(false)
+  requireLocation            Boolean  @default(true)
+  allowOutsideGeofence       Boolean  @default(false)
+  maxGpsAccuracyMeters       Float    @default(150)
+  requireSelfie              Boolean  @default(false)
+  selfieRetentionDays        Int      @default(30)
+  allowedMethods             String[]
+  lateGraceMinutes           Int      @default(15)
+  earlyDepartureGraceMinutes Int      @default(15)
+  minFullDayMinutes          Int      @default(480)
+  minHalfDayMinutes          Int      @default(240)
+  checkInWindowBeforeMinutes Int      @default(120)
+  checkInWindowAfterMinutes  Int      @default(360)
+  checkOutWindowAfterMinutes Int      @default(360)
+  regularizationWindowDays   Int      @default(15)
+  isDemo                     Boolean  @default(false)
+  createdById                String?  @db.ObjectId
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+}
+
+model AttendanceActivePolicyLock {
+  id       String @id @default(auto()) @map("_id") @db.ObjectId
+  lockKey  String @unique
+  policyId String @db.ObjectId
+}
+
+model WorkLocation {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  name         String   @unique
+  code         String   @unique
+  latitude     Float
+  longitude    Float
+  radiusMeters Float    @default(200)
+  isActive     Boolean  @default(true)
+  departmentId String?  @db.ObjectId
+  locationTag  String?
+  isDemo       Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  checkInRecords  AttendanceRecord[] @relation("CheckInLocation")
+  checkOutRecords AttendanceRecord[] @relation("CheckOutLocation")
+}
+
+model Shift {
+  id                   String   @id @default(auto()) @map("_id") @db.ObjectId
+  code                 String   @unique
+  name                 String
+  startTimeMinutes     Int
+  endTimeMinutes       Int
+  breakDurationMinutes Int      @default(60)
+  graceMinutes         Int      @default(15)
+  workingDays          Int[]
+  isActive             Boolean  @default(true)
+  isDemo               Boolean  @default(false)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  assignments       ShiftAssignment[]
+  attendanceRecords AttendanceRecord[]
+}
+
+model ShiftAssignment {
+  id                   String               @id @default(auto()) @map("_id") @db.ObjectId
+  scope                ShiftAssignmentScope @default(EMPLOYEE)
+  employeeId           String?              @db.ObjectId
+  employee             Employee?            @relation("ShiftAssignmentEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  departmentId         String?              @db.ObjectId
+  department           Department?          @relation("ShiftAssignmentDepartment", fields: [departmentId], references: [id], onDelete: Cascade)
+  shiftId              String               @db.ObjectId
+  shift                Shift                @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  effectiveFromDateKey String
+  effectiveToDateKey   String?
+  assignedById         String?              @db.ObjectId
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@index([employeeId, effectiveFromDateKey])
+  @@index([departmentId, effectiveFromDateKey])
+}
+
+model AttendanceRecord {
+  id                        String              @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId                String              @db.ObjectId
+  employee                  Employee            @relation("AttendanceEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  attendanceDateKey         String
+  shiftId                   String?             @db.ObjectId
+  shift                     Shift?              @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  shiftStartMinutesSnapshot Int?
+  shiftEndMinutesSnapshot   Int?
+  shiftBreakMinutesSnapshot Int?
+  shiftGraceMinutesSnapshot Int?
+  checkInAt                 DateTime?
+  checkOutAt                DateTime?
+  checkInSource             AttendanceSource?
+  checkOutSource            AttendanceSource?
+  checkInLatitude           Float?
+  checkInLongitude          Float?
+  checkInAccuracyMeters     Float?
+  checkInDistanceMeters     Float?
+  checkInGeoStatus          GeoValidationStatus @default(NOT_REQUIRED)
+  checkInWorkLocationId     String?             @db.ObjectId
+  checkInWorkLocation       WorkLocation?       @relation("CheckInLocation", fields: [checkInWorkLocationId], references: [id], onDelete: SetNull)
+  checkOutLatitude          Float?
+  checkOutLongitude         Float?
+  checkOutAccuracyMeters    Float?
+  checkOutDistanceMeters    Float?
+  checkOutGeoStatus         GeoValidationStatus @default(NOT_REQUIRED)
+  checkOutWorkLocationId    String?             @db.ObjectId
+  checkOutWorkLocation      WorkLocation?       @relation("CheckOutLocation", fields: [checkOutWorkLocationId], references: [id], onDelete: SetNull)
+  checkInSelfieFileId       String?             @db.ObjectId
+  checkInSelfieFile         FileAsset?          @relation("AttendanceCheckInSelfie", fields: [checkInSelfieFileId], references: [id], onDelete: SetNull)
+  checkOutSelfieFileId      String?             @db.ObjectId
+  checkOutSelfieFile        FileAsset?          @relation("AttendanceCheckOutSelfie", fields: [checkOutSelfieFileId], references: [id], onDelete: SetNull)
+  status                    AttendanceStatus    @default(INCOMPLETE)
+  isLate                    Boolean             @default(false)
+  lateMinutes               Int                 @default(0)
+  isEarlyDeparture          Boolean             @default(false)
+  earlyDepartureMinutes     Int                 @default(0)
+  workedMinutes             Int                 @default(0)
+  breakMinutes              Int                 @default(0)
+  isRegularized             Boolean             @default(false)
+  originalCheckInAt         DateTime?
+  originalCheckOutAt        DateTime?
+  originalStatus            AttendanceStatus?
+  lastCorrectedById         String?             @db.ObjectId
+  lastCorrectionReason      String?
+  version                   Int                 @default(0)
+  isDemo                    Boolean             @default(false)
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+
+  regularizations AttendanceRegularization[]
+  corrections     AttendanceCorrectionHistory[]
+
+  @@unique([employeeId, attendanceDateKey])
+  @@index([attendanceDateKey, status])
+  @@index([employeeId, checkInAt])
+}
+
+model AttendanceRegularization {
+  id                  String               @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId          String               @db.ObjectId
+  employee            Employee             @relation("RegularizationEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  attendanceRecordId  String?              @db.ObjectId
+  attendanceRecord    AttendanceRecord?    @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+  attendanceDateKey   String
+  type                RegularizationType
+  requestedCheckInAt  DateTime?
+  requestedCheckOutAt DateTime?
+  reason              String
+  status              RegularizationStatus @default(PENDING_MANAGER)
+  assignedManagerId   String?              @db.ObjectId
+  assignedManager     Employee?            @relation("RegularizationAssignedManager", fields: [assignedManagerId], references: [id], onDelete: SetNull)
+  decidedById         String?              @db.ObjectId
+  decidedBy           Employee?            @relation("RegularizationDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionComment     String?
+  decidedAt           DateTime?
+  version             Int                  @default(0)
+  isDemo              Boolean              @default(false)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  @@index([employeeId, attendanceDateKey, status])
+  @@index([assignedManagerId, status, createdAt])
+}
+
+model AttendanceCorrectionHistory {
+  id                 String           @id @default(auto()) @map("_id") @db.ObjectId
+  attendanceRecordId String           @db.ObjectId
+  attendanceRecord   AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  regularizationId   String?          @db.ObjectId
+  actorId            String?          @db.ObjectId
+  actorRole          String
+  source             String
+  beforeCheckInAt    DateTime?
+  beforeCheckOutAt   DateTime?
+  beforeStatus       String?
+  afterCheckInAt     DateTime?
+  afterCheckOutAt    DateTime?
+  afterStatus        String?
+  reason             String
+  createdAt          DateTime         @default(now())
+
+  @@index([attendanceRecordId, createdAt])
+}
+
+enum PayrollComponentType {
+  EARNING
+  DEDUCTION
+  EMPLOYER_CONTRIBUTION
+}
+
+enum PayrollCalculationType {
+  FIXED
+  PERCENT_OF_BASIC
+  PERCENT_OF_GROSS
+}
+
+enum PayrollRunStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  FINALIZED
+}
+
+enum TaxRegime {
+  NEW
+  OLD
+}
+
+enum TaxDeclarationStatus {
+  DRAFT
+  SUBMITTED
+  VERIFIED
+  REJECTED
+}
+
+enum PayrollAdjustmentType {
+  ARREARS
+  BONUS
+  RECOVERY
+  STATUTORY_CORRECTION
+  OTHER
+}
+
+model PayrollSettings {
+  id                   String   @id @default(auto()) @map("_id") @db.ObjectId
+  name                 String   @unique
+  isActive             Boolean  @default(true)
+  currency             String   @default("INR")
+  pfEnabled            Boolean  @default(true)
+  pfEmployeeRateBps    Int      @default(1200)
+  pfEmployerRateBps    Int      @default(1200)
+  pfWageCeilingPaise   Int      @default(1500000)
+  esiEnabled           Boolean  @default(true)
+  esiEmployeeRateBps   Int      @default(75)
+  esiEmployerRateBps   Int      @default(325)
+  esiGrossCeilingPaise Int      @default(2100000)
+  ptEnabled            Boolean  @default(false)
+  ptSlabs              Json?
+  updatedById          String?  @db.ObjectId
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model SalaryComponent {
+  id           String                 @id @default(auto()) @map("_id") @db.ObjectId
+  code         String                 @unique
+  name         String
+  type         PayrollComponentType
+  calcType     PayrollCalculationType @default(FIXED)
+  defaultValue Int                    @default(0)
+  isTaxable    Boolean                @default(true)
+  isActive     Boolean                @default(true)
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+}
+
+model SalaryStructure {
+  id                    String   @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId            String   @db.ObjectId
+  employee              Employee @relation("SalaryStructureEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  effectiveFromDateKey  String
+  effectiveToDateKey    String?
+  isCurrent             Boolean  @default(true)
+  basicPaise            Int
+  hraPaise              Int      @default(0)
+  specialAllowancePaise Int      @default(0)
+  otherEarningsPaise    Int      @default(0)
+  customComponents      Json?
+  pfEligible            Boolean  @default(true)
+  esiEligible           Boolean  @default(false)
+  ptEligible            Boolean  @default(false)
+  employerPfPaise       Int      @default(0)
+  employerEsiPaise      Int      @default(0)
+  monthlyGrossPaise     Int
+  annualCtcPaise        Int
+  revisionReason        String?
+  createdById           String?  @db.ObjectId
+  version               Int      @default(0)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([employeeId, isCurrent, effectiveFromDateKey])
+}
+
+model EmployeeFinancialProfile {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId        String   @unique @db.ObjectId
+  employee          Employee @relation("FinancialProfileEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  panMasked         String?
+  bankAccountMasked String?
+  bankName          String?
+  ifscCode          String?
+  uanNumber         String?
+  updatedById       String?  @db.ObjectId
+  updatedAt         DateTime @updatedAt
+}
+
+model PayrollRun {
+  id                   String           @id @default(auto()) @map("_id") @db.ObjectId
+  periodKey            String           @unique
+  year                 Int
+  month                Int
+  financialYear        String
+  status               PayrollRunStatus @default(DRAFT)
+  totalEmployees       Int              @default(0)
+  totalGrossPaise      Int              @default(0)
+  totalDeductionsPaise Int              @default(0)
+  totalNetPayPaise     Int              @default(0)
+  totalLopDays         Float            @default(0)
+  settingsSnapshot     Json?
+  createdById          String?          @db.ObjectId
+  approvedById         String?          @db.ObjectId
+  finalizedById        String?          @db.ObjectId
+  finalizedAt          DateTime?
+  version              Int              @default(0)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  items       PayrollRunItem[]
+  payslips    Payslip[]
+  adjustments PayrollAdjustment[]
+}
+
+model PayrollRunItem {
+  id                    String     @id @default(auto()) @map("_id") @db.ObjectId
+  payrollRunId          String     @db.ObjectId
+  payrollRun            PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  employeeId            String     @db.ObjectId
+  employee              Employee   @relation("PayrollItemEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  salaryStructureId     String     @db.ObjectId
+  calendarDays          Int
+  payableDays           Float
+  unpaidLeaveDays       Float      @default(0)
+  attendanceAbsentDays  Float      @default(0)
+  lopDays               Float      @default(0)
+  lopDeductionPaise     Int        @default(0)
+  basicPaise            Int
+  hraPaise              Int
+  specialAllowancePaise Int
+  otherEarningsPaise    Int
+  grossEarningsPaise    Int
+  pfEmployeePaise       Int        @default(0)
+  esiEmployeePaise      Int        @default(0)
+  professionalTaxPaise  Int        @default(0)
+  tdsPaise              Int        @default(0)
+  otherDeductionsPaise  Int        @default(0)
+  totalDeductionsPaise  Int
+  netPayPaise           Int
+  employerPfPaise       Int        @default(0)
+  employerEsiPaise      Int        @default(0)
+  breakdown             Json?
+  createdAt             DateTime   @default(now())
+
+  @@unique([payrollRunId, employeeId])
+  @@index([employeeId])
+}
+
+model Payslip {
+  id                        String     @id @default(auto()) @map("_id") @db.ObjectId
+  payrollRunId              String     @db.ObjectId
+  payrollRun                PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  employeeId                String     @db.ObjectId
+  employee                  Employee   @relation("PayslipEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  periodKey                 String
+  financialYear             String
+  employeeCodeSnapshot      String
+  employeeNameSnapshot      String
+  departmentSnapshot        String
+  designationSnapshot       String?
+  panMaskedSnapshot         String?
+  bankAccountMaskedSnapshot String?
+  grossEarningsPaise        Int
+  totalDeductionsPaise      Int
+  netPayPaise               Int
+  lopDays                   Float      @default(0)
+  earningsBreakdown         Json
+  deductionsBreakdown       Json
+  generatedAt               DateTime   @default(now())
+
+  @@unique([employeeId, periodKey])
+  @@index([employeeId, financialYear])
+}
+
+model PayrollAdjustment {
+  id           String                @id @default(auto()) @map("_id") @db.ObjectId
+  payrollRunId String                @db.ObjectId
+  payrollRun   PayrollRun            @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  employeeId   String                @db.ObjectId
+  employee     Employee              @relation("PayrollAdjustmentEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  type         PayrollAdjustmentType
+  deltaNetPaise Int
+  reason       String
+  createdById  String                @db.ObjectId
+  createdAt    DateTime              @default(now())
+
+  @@index([payrollRunId, employeeId])
+}
+
+model TaxConfig {
+  id                        String   @id @default(auto()) @map("_id") @db.ObjectId
+  financialYear             String   @unique
+  newRegimeSlabs            Json
+  oldRegimeSlabs            Json
+  standardDeductionNewPaise Int      @default(7500000)
+  standardDeductionOldPaise Int      @default(5000000)
+  cessRateBps               Int      @default(400)
+  isActive                  Boolean  @default(true)
+  updatedById               String?  @db.ObjectId
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+}
+
+model TaxDeclaration {
+  id                   String               @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId           String               @db.ObjectId
+  employee             Employee             @relation("TaxDeclarationEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  financialYear        String
+  regime               TaxRegime            @default(NEW)
+  section80CPaise      Int                  @default(0)
+  section80DPaise      Int                  @default(0)
+  hraExemptionPaise    Int                  @default(0)
+  otherExemptionsPaise Int                  @default(0)
+  status               TaxDeclarationStatus @default(DRAFT)
+  reviewerComment      String?
+  reviewedById         String?              @db.ObjectId
+  reviewedAt           DateTime?
+  version              Int                  @default(0)
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@unique([employeeId, financialYear])
 }

@@ -10,7 +10,8 @@
     "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
-    "bootstrap:admin": "node scripts/bootstrap-super-admin.mjs"
+    "bootstrap:admin": "node scripts/bootstrap-super-admin.mjs",
+    "seed:demo": "node scripts/seed-demo.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

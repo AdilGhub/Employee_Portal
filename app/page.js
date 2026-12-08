@@ -67,8 +67,12 @@ export default function LoginPage() {
       }
 
       toast.success(`Welcome, ${data.user.name}!`);
-      const isAdmin = ['HR_ADMIN', 'FINANCE_ADMIN', 'IT_ADMIN', 'SUPER_ADMIN'].includes(data.user.role);
-      router.push(isAdmin ? '/admin/dashboard' : '/employee/dashboard');
+      if (data.user.role === 'DEMO_VIEWER') {
+        router.push('/demo');
+      } else {
+        const isAdmin = ['HR_ADMIN', 'FINANCE_ADMIN', 'IT_ADMIN', 'SUPER_ADMIN'].includes(data.user.role);
+        router.push(isAdmin ? '/admin/dashboard' : '/employee/dashboard');
+      }
     } catch {
       toast.error('Network error while logging in.');
     } finally {

@@ -10,6 +10,10 @@ export default async function WelcomePage() {
     redirect('/');
   }
 
+  if (user.role === 'DEMO_VIEWER') {
+    redirect('/demo');
+  }
+
   if (isAdminRole(user.role)) {
     redirect('/admin/dashboard');
   }

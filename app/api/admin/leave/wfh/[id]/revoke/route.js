@@ -31,7 +31,7 @@ export async function PATCH(request, context) {
     const res = await revokeApprovedWfhRequest({
       requestId: id,
       actor: auth.user,
-      comment: parsed.data.comment,
+      comment: parsed.data.comment ?? parsed.data.reason,
       ipAddress: getClientIp(request),
     });
 
