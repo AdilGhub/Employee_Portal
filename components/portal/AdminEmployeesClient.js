@@ -25,6 +25,15 @@ const ROLE_LABELS = {
   EMPLOYEE: 'Employee',
 };
 
+const DEFAULT_DEPARTMENT_NAMES = [
+  'Engineering',
+  'Human Resources',
+  'Finance',
+  'Operations',
+  'IT',
+  'Sales',
+];
+
 const INITIAL_FORM = {
   employeeId: '',
   name: '',
@@ -32,13 +41,18 @@ const INITIAL_FORM = {
   email: '',
   phone: '',
   department: '',
+  departmentId: '',
   designation: '',
   employmentType: 'Full-Time',
   address: '',
   role: 'EMPLOYEE',
 };
 
-export default function AdminEmployeesClient({ employees: initialEmployees = [], actorRole = 'HR_ADMIN' }) {
+export default function AdminEmployeesClient({
+  employees: initialEmployees = [],
+  departments = [],
+  actorRole = 'HR_ADMIN',
+}) {
   const router = useRouter();
   const [employees, setEmployees] = useState(initialEmployees);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -46,9 +60,27 @@ export default function AdminEmployeesClient({ employees: initialEmployees = [],
   const [resendingId, setResendingId] = useState('');
   const [form, setForm] = useState(INITIAL_FORM);
 
+  const departmentOptions = (() => {
+    const seen = new Set();
+    const list = [];
+    for (const d of departments) {
+      if (d?.name && !seen.has(d.name.toLowerCase())) {
+        seen.add(d.name.toLowerCase());
+        list.push({ value: d.name, label: d.code ? `${d.name} (${d.code})` : d.name, id: d.id });
+      }
+    }
+    for (const name of DEFAULT_DEPARTMENT_NAMES) {
+      if (!seen.has(name.toLowerCase())) {
+        seen.add(name.toLowerCase());
+        list.push({ value: name, label: name, id: '' });
+      }
+    }
+    return list;
+  })();
+
   const assignableRoles =
     actorRole === 'SUPER_ADMIN'
-      ? ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'FINANCE_ADMIN', 'IT_ADMIN', 'SUPER_ADMIN']
+      ? ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'FINANCE_ADMIN', 'IT_ADMIN']
       : ['EMPLOYEE', 'MANAGER'];
 
   async function refreshEmployees() {
@@ -231,12 +263,23 @@ export default function AdminEmployeesClient({ employees: initialEmployees = [],
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
               placeholder="9876543210"
             />
-            <FormInput
+            <FormSelect
               label="Department"
               required
               value={form.department}
-              onChange={(e) => setForm({ ...form, department: e.target.value })}
-              placeholder="Engineering"
+              onChange={(e) => {
+                const selectedName = e.target.value;
+                const matched = departmentOptions.find((d) => d.value === selectedName);
+                setForm({
+                  ...form,
+                  department: selectedName,
+                  departmentId: matched?.id || '',
+                });
+              }}
+              options={[
+                { value: '', label: 'Select Department' },
+                ...departmentOptions.map((d) => ({ value: d.value, label: d.label })),
+              ]}
             />
             <FormInput
               label="Designation"

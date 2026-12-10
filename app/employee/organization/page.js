@@ -1,20 +1,13 @@
-import ModuleScaffold from '../../../components/portal/ModuleScaffold';
+import { redirect } from 'next/navigation';
+import { getServerSessionUser } from '../../../lib/session';
+import EmployeeOrganizationClient from '../../../components/portal/EmployeeOrganizationClient';
 
-export default function EmployeeOrganizationPage() {
-  return (
-    <ModuleScaffold
-      title="Organization Directory & Org Chart"
-      subtitle="Browse the company directory, department structure, and reporting hierarchy."
-      breadcrumbs={[
-        { label: 'Employee Portal', href: '/employee/dashboard' },
-        { label: 'Organization' },
-      ]}
-      plannedCapabilities={[
-        'Searchable employee directory with public work profiles',
-        'Department-wise team listings and reporting managers',
-        'Interactive organization hierarchy chart',
-        'Office location and work contact directory',
-      ]}
-    />
-  );
+export const dynamic = 'force-dynamic';
+
+export default async function EmployeeOrganizationPage() {
+  const user = await getServerSessionUser();
+  if (!user) redirect('/');
+  if (user.role === 'DEMO_VIEWER') redirect('/demo');
+
+  return <EmployeeOrganizationClient user={user} initialTab="directory" />;
 }

@@ -1,20 +1,17 @@
-import ModuleScaffold from '../../../components/portal/ModuleScaffold';
+import { redirect } from 'next/navigation';
+import { getServerSessionUser } from '../../../lib/session';
+import EmployeeTravelExpensesClient from '../../../components/portal/EmployeeTravelExpensesClient';
 
-export default function EmployeeTravelExpensesPage() {
-  return (
-    <ModuleScaffold
-      title="Travel & Expenses"
-      subtitle="Submit travel requests, upload expense receipts, and track reimbursement payouts."
-      breadcrumbs={[
-        { label: 'Employee Portal', href: '/employee/dashboard' },
-        { label: 'Travel & Expenses' },
-      ]}
-      plannedCapabilities={[
-        'Business travel request submission and itinerary tracking',
-        'Expense claim creation with receipt file attachments',
-        'Multi-level manager and finance approval status',
-        'Reimbursement settlement history',
-      ]}
-    />
-  );
+export const dynamic = 'force-dynamic';
+
+export default async function EmployeeTravelExpensesPage() {
+  const user = await getServerSessionUser();
+  if (!user) {
+    redirect('/');
+  }
+  if (user.isDemo || user.role === 'DEMO_VIEWER') {
+    redirect('/demo');
+  }
+
+  return <EmployeeTravelExpensesClient user={user} />;
 }

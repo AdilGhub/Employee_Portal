@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
+import { prisma } from '../../../../../lib/prisma';
 import { generateAttendanceReport } from '../../../../../lib/attendanceAdminService';
+import { getClientIp } from '../../../../../lib/security';
 import { requireRole } from '../../../../../lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -13,16 +15,38 @@ export async function GET(request) {
     const startDateKey = searchParams.get('startDateKey');
     const endDateKey = searchParams.get('endDateKey');
     const department = searchParams.get('department');
+    const workLocation = searchParams.get('workLocation');
+    const reportType = searchParams.get('reportType');
+    const page = searchParams.get('page') || '1';
+    const pageSize = searchParams.get('pageSize') || '500';
     const format = (searchParams.get('format') || 'json').toLowerCase();
 
     const report = await generateAttendanceReport({
       startDateKey,
       endDateKey,
       department,
+      workLocation,
+      reportType,
+      page,
+      pageSize,
       format,
     });
 
     if (report.format === 'csv') {
+      try {
+        await prisma.auditLog.create({
+          data: {
+            actorId: auth.user.id,
+            action: 'ATTENDANCE_REPORT_EXPORTED',
+            module: 'attendance',
+            targetType: 'AttendanceRecord',
+            metadata: { summary: `Exported attendance CSV (${report.summary?.totalRecords ?? 0} records)` },
+            ipAddress: getClientIp(request),
+          },
+        });
+      } catch {
+        // non-blocking audit
+      }
       return new NextResponse(report.csv, {
         status: 200,
         headers: {

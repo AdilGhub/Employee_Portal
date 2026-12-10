@@ -1,20 +1,12 @@
-import ModuleScaffold from '../../../components/portal/ModuleScaffold';
+import { redirect } from 'next/navigation';
+import { getServerSessionUser } from '../../../lib/session';
+import EmployeeLearningClient from '../../../components/portal/EmployeeLearningClient';
 
-export default function EmployeeLearningPage() {
-  return (
-    <ModuleScaffold
-      title="Learning Management"
-      subtitle="Explore assigned compliance courses, skill tracks, and earned certifications."
-      breadcrumbs={[
-        { label: 'Employee Portal', href: '/employee/dashboard' },
-        { label: 'Learning Management' },
-      ]}
-      plannedCapabilities={[
-        'Mandatory compliance training tracker with due dates',
-        'Self-paced course catalog and skill pathways',
-        'Course completion certificates and progress metrics',
-        'Manager-recommended learning assignments',
-      ]}
-    />
-  );
+export const dynamic = 'force-dynamic';
+
+export default async function EmployeeLearningPage() {
+  const user = await getServerSessionUser();
+  if (!user) redirect('/');
+
+  return <EmployeeLearningClient userRole={user.role} />;
 }

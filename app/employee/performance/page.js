@@ -1,20 +1,12 @@
-import ModuleScaffold from '../../../components/portal/ModuleScaffold';
+import { redirect } from 'next/navigation';
+import { getServerSessionUser } from '../../../lib/session';
+import EmployeePerformanceClient from '../../../components/portal/EmployeePerformanceClient';
 
-export default function EmployeePerformancePage() {
-  return (
-    <ModuleScaffold
-      title="Performance Management"
-      subtitle="Manage your quarterly goals, self-appraisals, and manager feedback cycles."
-      breadcrumbs={[
-        { label: 'Employee Portal', href: '/employee/dashboard' },
-        { label: 'Performance Management' },
-      ]}
-      plannedCapabilities={[
-        'OKR and goal setting with progress check-ins',
-        'Self-review and appraisal cycle submissions',
-        'Continuous peer and manager feedback',
-        'Historical performance ratings and review summaries',
-      ]}
-    />
-  );
+export const dynamic = 'force-dynamic';
+
+export default async function EmployeePerformancePage() {
+  const user = await getServerSessionUser();
+  if (!user) redirect('/');
+
+  return <EmployeePerformanceClient userRole={user.role} />;
 }

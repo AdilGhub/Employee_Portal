@@ -28,6 +28,7 @@ export async function POST(request) {
     const body = await request.json();
     const email = String(body.email || '').trim().toLowerCase();
     const inviteToken = String(body.inviteToken || '').trim();
+    const purpose = String(body.purpose || '').trim().toLowerCase();
 
     if (!EMAIL_REGEX.test(email)) {
       return NextResponse.json(
@@ -56,6 +57,18 @@ export async function POST(request) {
       ) {
         authorized = true;
       }
+    } else if (purpose === 'signup') {
+      const existing = await prisma.employee.findUnique({
+        where: { email },
+        select: { id: true },
+      });
+      if (existing) {
+        return NextResponse.json(
+          { error: 'An account with this email already exists. Please sign in instead.' },
+          { status: 409 }
+        );
+      }
+      authorized = true;
     }
 
     if (!authorized) {

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Award,
@@ -68,6 +68,8 @@ export default function PortalShell({ portalType = 'employee', user, children })
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState({});
   const [searchQuery, setSearchQuery] = useState('');
+  const [remoteSearch, setRemoteSearch] = useState({ employees: [], tickets: [], loading: false });
+  const searchInputRef = useRef(null);
   const [dbConnected, setDbConnected] = useState(null);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -93,6 +95,51 @@ export default function PortalShell({ portalType = 'employee', user, children })
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        setSearchQuery('');
+        searchInputRef.current?.blur();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setRemoteSearch({ employees: [], tickets: [], loading: false });
+      return;
+    }
+    let active = true;
+    setRemoteSearch((prev) => ({ ...prev, loading: true }));
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (active && res.ok) {
+          setRemoteSearch({
+            employees: data.employees || [],
+            tickets: data.tickets || [],
+            loading: false,
+          });
+        } else if (active) {
+          setRemoteSearch({ employees: [], tickets: [], loading: false });
+        }
+      } catch {
+        if (active) setRemoteSearch({ employees: [], tickets: [], loading: false });
+      }
+    }, 220);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
 
   useEffect(() => {
     let active = true;
@@ -277,15 +324,16 @@ export default function PortalShell({ portalType = 'employee', user, children })
             <div className="topbar-search" style={{ position: 'relative' }}>
               <Search size={15} className="topbar-search-icon" aria-hidden="true" />
               <input
+                ref={searchInputRef}
                 type="search"
                 className="ds-input"
-                placeholder="Jump to module..."
+                placeholder="Search pages, people, tickets (Ctrl+K)..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Search modules"
+                aria-label="Global quick search"
               />
-              {searchResults.length > 0 && (
-                <div className="ds-dropdown-menu" style={{ left: 0, right: 0 }}>
+              {searchQuery.trim().length > 0 && (
+                <div className="ds-dropdown-menu" style={{ left: 0, right: 0, maxHeight: '360px', overflowY: 'auto' }}>
                   {searchResults.map((item) => (
                     <Link
                       key={item.href}
@@ -293,9 +341,41 @@ export default function PortalShell({ portalType = 'employee', user, children })
                       className="ds-dropdown-item"
                       onClick={() => setSearchQuery('')}
                     >
-                      {item.label}
+                      <span>{item.label}</span>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 'auto' }}>Page</span>
                     </Link>
                   ))}
+                  {remoteSearch.employees.map((emp) => (
+                    <Link
+                      key={`emp-${emp.id}`}
+                      href="/employee/directory"
+                      className="ds-dropdown-item"
+                      onClick={() => setSearchQuery('')}
+                    >
+                      <span>{emp.name} ({emp.employeeId})</span>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 'auto' }}>{emp.department}</span>
+                    </Link>
+                  ))}
+                  {remoteSearch.tickets.map((t) => (
+                    <Link
+                      key={`tkt-${t.id}`}
+                      href={portalType === 'admin' ? '/admin/tickets' : '/employee/service-desk'}
+                      className="ds-dropdown-item"
+                      onClick={() => setSearchQuery('')}
+                    >
+                      <span>{t.ticketNumber}: {t.subject}</span>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 'auto' }}>{t.status}</span>
+                    </Link>
+                  ))}
+                  {remoteSearch.loading && (
+                    <div className="ds-dropdown-item" style={{ color: 'var(--text-muted)' }}>Searching...</div>
+                  )}
+                  {!remoteSearch.loading &&
+                    searchResults.length === 0 &&
+                    remoteSearch.employees.length === 0 &&
+                    remoteSearch.tickets.length === 0 && (
+                      <div className="ds-dropdown-item" style={{ color: 'var(--text-muted)' }}>No matching results</div>
+                    )}
                 </div>
               )}
             </div>

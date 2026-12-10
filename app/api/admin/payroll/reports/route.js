@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
+import { prisma } from '../../../../../lib/prisma';
 import { generatePayrollReport } from '../../../../../lib/payrollService';
+import { getClientIp } from '../../../../../lib/security';
 import { requireRole } from '../../../../../lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -23,6 +25,20 @@ export async function GET(request) {
     }
 
     if (result.format === 'csv') {
+      try {
+        await prisma.auditLog.create({
+          data: {
+            actorId: auth.user.id,
+            action: 'PAYROLL_REPORT_EXPORTED',
+            module: 'payroll',
+            targetType: 'PayrollRun',
+            metadata: { summary: `Exported payroll CSV report (${periodKey || financialYear || 'all'})` },
+            ipAddress: getClientIp(request),
+          },
+        });
+      } catch {
+        // non-blocking audit
+      }
       return new NextResponse(result.csv, {
         status: 200,
         headers: {

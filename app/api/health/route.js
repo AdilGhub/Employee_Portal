@@ -21,7 +21,7 @@ export async function GET() {
     return NextResponse.json({
       ok: true,
       dbConnected: false,
-      error: err?.message || 'Database connection failed.',
+      error: 'Database connection unavailable.',
     });
   }
 }

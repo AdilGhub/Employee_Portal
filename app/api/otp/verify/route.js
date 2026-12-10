@@ -19,6 +19,7 @@ export async function POST(request) {
     const email = String(body.email || '').trim().toLowerCase();
     const otp = String(body.otp || '').trim();
     const inviteToken = String(body.inviteToken || '').trim();
+    const purpose = String(body.purpose || '').trim().toLowerCase();
 
     if (!EMAIL_REGEX.test(email) || !/^\d{6}$/.test(otp)) {
       return NextResponse.json(
@@ -42,6 +43,14 @@ export async function POST(request) {
         invite.employee.status === 'Invited' &&
         invite.employee.email === email
       ) {
+        authorized = true;
+      }
+    } else if (purpose === 'signup') {
+      const existing = await prisma.employee.findUnique({
+        where: { email },
+        select: { id: true },
+      });
+      if (!existing) {
         authorized = true;
       }
     }

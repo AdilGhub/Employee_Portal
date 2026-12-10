@@ -221,16 +221,31 @@ export default function LoginPage() {
               {loggingIn ? 'Signing in...' : 'Login'}
             </button>
 
-            <div style={{ marginTop: '0.75rem', textAlign: 'center' }}>
+            <div style={{ marginTop: '0.5rem', display: 'flex', justifyContent: 'flex-end' }}>
               <button
                 type="button"
-                className="btn btn-secondary btn-full"
                 onClick={openForgotModal}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  fontSize: '0.82rem',
+                  fontWeight: 500,
+                  color: 'var(--primary, #4f46e5)',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                }}
               >
                 Forgot Password?
               </button>
             </div>
           </form>
+
+          <div style={{ marginTop: '0.85rem' }}>
+            <Link href="/signup" className="btn btn-secondary btn-full">
+              Sign Up
+            </Link>
+          </div>
 
           <div className="auth-divider">Have an HR invitation?</div>
 

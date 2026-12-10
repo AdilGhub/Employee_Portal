@@ -14,21 +14,27 @@ export default async function AdminEmployeesPage() {
     redirect('/unauthorized');
   }
 
-  const employees = await prisma.employee.findMany({
-    orderBy: { createdAt: 'desc' },
-    select: {
-      id: true,
-      employeeId: true,
-      name: true,
-      email: true,
-      role: true,
-      status: true,
-      department: true,
-      departmentRef: {
-        select: { name: true },
+  const [employees, departments] = await Promise.all([
+    prisma.employee.findMany({
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        employeeId: true,
+        name: true,
+        email: true,
+        role: true,
+        status: true,
+        department: true,
+        departmentRef: {
+          select: { name: true },
+        },
       },
-    },
-  });
+    }),
+    prisma.department.findMany({
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, code: true },
+    }),
+  ]);
 
   const rows = employees.map((emp) => ({
     id: emp.id,
@@ -40,5 +46,5 @@ export default async function AdminEmployeesPage() {
     departmentName: emp.departmentRef?.name || emp.department || 'Unassigned',
   }));
 
-  return <AdminEmployeesClient employees={rows} actorRole={user.role} />;
+  return <AdminEmployeesClient employees={rows} departments={departments} actorRole={user.role} />;
 }

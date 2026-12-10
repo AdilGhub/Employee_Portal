@@ -9,35 +9,65 @@ datasource db {
 }
 
 model Department {
-  id             String     @id @default(auto()) @map("_id") @db.ObjectId
-  name           String     @unique
-  code           String     @unique
-  headEmployeeId String?    @db.ObjectId
-  isActive         Boolean           @default(true)
-  isDemo           Boolean           @default(false)
-  employees        Employee[]
-  shiftAssignments ShiftAssignment[] @relation("ShiftAssignmentDepartment")
-  createdAt        DateTime          @default(now())
-  updatedAt      DateTime   @updatedAt
+  id                 String            @id @default(auto()) @map("_id") @db.ObjectId
+  name               String            @unique
+  code               String            @unique
+  description        String?
+  unitType           String            @default("DEPARTMENT")
+  parentDepartmentId String?           @db.ObjectId
+  parentDepartment   Department?       @relation("DepartmentHierarchy", fields: [parentDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  subDepartments     Department[]      @relation("DepartmentHierarchy")
+  headEmployeeId     String?           @db.ObjectId
+  isActive           Boolean           @default(true)
+  archivedAt         DateTime?
+  isDemo             Boolean           @default(false)
+  employees          Employee[]
+  teams              OrgTeam[]
+  shiftAssignments   ShiftAssignment[] @relation("ShiftAssignmentDepartment")
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@index([parentDepartmentId])
+  @@index([isActive])
 }
 
 model Employee {
-  id             String           @id @default(auto()) @map("_id") @db.ObjectId
-  employeeId     String           @unique
-  name           String
-  gender         String
-  email          String           @unique
-  emailVerified  Boolean          @default(false)
-  phone          String
+  id                       String           @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId               String           @unique
+  name                     String
+  displayName              String?
+  gender                   String
+  dateOfBirthKey           String?
+  email                    String           @unique
+  personalEmail            String?
+  emailVerified            Boolean          @default(false)
+  phone                    String
+  permanentAddress         String?
+  emergencyContactName     String?
+  emergencyContactPhone    String?
+  emergencyContactRelation String?
+  profilePhotoAssetId      String?          @db.ObjectId
   department     String
   departmentId   String?          @db.ObjectId
   departmentRef  Department?      @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  designation    String?
-  managerId      String?          @db.ObjectId
-  manager        Employee?        @relation("EmployeeHierarchy", fields: [managerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  subordinates   Employee[]       @relation("EmployeeHierarchy")
-  role           String           @default("EMPLOYEE")
-  status         String           @default("Invited")
+  designation        String?
+  designationId      String?            @db.ObjectId
+  designationRef     OrgDesignation?    @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  jobGradeId         String?            @db.ObjectId
+  jobGrade           OrgJobGrade?       @relation(fields: [jobGradeId], references: [id], onDelete: SetNull)
+  teamId             String?            @db.ObjectId
+  team               OrgTeam?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  officeLocationId   String?            @db.ObjectId
+  officeLocation     OrgOfficeLocation? @relation(fields: [officeLocationId], references: [id], onDelete: SetNull)
+  managerId          String?            @db.ObjectId
+  manager            Employee?          @relation("EmployeeHierarchy", fields: [managerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  subordinates       Employee[]         @relation("EmployeeHierarchy")
+  role               String             @default("EMPLOYEE")
+  status             String             @default("Invited")
+  employmentStatus   String             @default("ACTIVE")
+  probationEndDateKey String?
+  noticeStartKey     String?
+  exitDateKey        String?
   passwordHash   String?
   tokenVersion   Int              @default(0)
   joiningDate    DateTime?        @default(now())
@@ -84,10 +114,45 @@ model Employee {
   payslips                   Payslip[]                  @relation("PayslipEmployee")
   payrollAdjustments         PayrollAdjustment[]        @relation("PayrollAdjustmentEmployee")
   taxDeclarations            TaxDeclaration[]           @relation("TaxDeclarationEmployee")
+  travelRequisitions         TravelRequisition[]        @relation("TravelEmployee")
+  managedTravelRequisitions  TravelRequisition[]        @relation("TravelAssignedManager")
+  expenseClaims              ExpenseClaim[]             @relation("ExpenseClaimEmployee")
+  managedExpenseClaims       ExpenseClaim[]             @relation("ExpenseAssignedManager")
+  reimbursementRecords       ReimbursementRecord[]      @relation("ReimbursementEmployee")
+  performanceParticipations  PerformanceCycleParticipant[] @relation("PerfParticipantEmployee")
+  performanceGoals           PerformanceGoal[]          @relation("PerfGoalEmployee")
+  performanceReviews         PerformanceReview[]        @relation("PerfReviewEmployee")
+  performanceDevActions      PerformanceDevelopmentAction[] @relation("PerfDevEmployee")
+  courseEnrollments          CourseEnrollment[]         @relation("CourseEnrollmentEmployee")
+  recognitionsGiven          Recognition[]              @relation("RecognitionSender")
+  recognitionsReceived       Recognition[]              @relation("RecognitionRecipient")
+  badgeAwards                EmployeeBadge[]            @relation("BadgeRecipient")
+  pointTransactions          PointTransaction[]         @relation("PointsEmployee")
+  rewardRedemptions          RewardRedemption[]         @relation("RewardEmployee")
+  surveyParticipations       EngagementSurveyParticipation[] @relation("SurveyParticipant")
+  announcementAcks           AnnouncementAcknowledgement[] @relation("AnnouncementAckEmployee")
+  eventRegistrations         EventRegistration[]        @relation("EventRegEmployee")
+  orgLifecycleEvents         OrgLifecycleEvent[]        @relation("OrgLifecycleEmployee")
+  orgSkills                  OrgSkill[]                 @relation("OrgSkillEmployee")
+  orgCertifications          OrgCertification[]         @relation("OrgCertEmployee")
+  serviceTicketsRequested    ServiceTicket[]            @relation("ServiceTicketRequester")
+  serviceTicketsAssigned     ServiceTicket[]            @relation("ServiceTicketAssignee")
+  serviceAgentProfiles       ServiceAgent[]             @relation("ServiceAgentEmployee")
+  itAssetsAssigned           ITAsset[]                  @relation("ITAssetAssignee")
+  dependants                 EmployeeDependant[]        @relation("EmployeeDependants")
+  bankAccounts               EmployeeBankAccount[]      @relation("EmployeeBankAccounts")
+  profileChangeRequests      ProfileChangeRequest[]     @relation("ProfileChangeEmployee")
+  leaveDelegationsGiven      LeaveDelegation[]          @relation("LeaveDelegator")
+  leaveDelegationsReceived   LeaveDelegation[]          @relation("LeaveDelegate")
 
   @@index([departmentId])
+  @@index([teamId])
+  @@index([designationId])
+  @@index([jobGradeId])
+  @@index([officeLocationId])
   @@index([managerId])
   @@index([role, status])
+  @@index([employmentStatus])
   @@index([isDemo])
 }
 
@@ -98,6 +163,72 @@ model InvitationToken {
   tokenHash  String   @unique
   expiresAt  DateTime
   createdAt  DateTime @default(now())
+}
+
+// ============================================================================
+// STAGE 1 — EMPLOYEE MASTER PROFILE, DEPENDANTS, ENCRYPTED BANK & APPROVALS
+// ============================================================================
+
+model EmployeeDependant {
+  id                    String   @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId            String   @db.ObjectId
+  employee              Employee @relation("EmployeeDependants", fields: [employeeId], references: [id], onDelete: Cascade)
+  name                  String
+  relationship          String
+  dateOfBirthKey        String?
+  phone                 String?
+  isEligibleForBenefits Boolean  @default(true)
+  notes                 String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([employeeId])
+}
+
+model EmployeeBankAccount {
+  id                     String   @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId             String   @db.ObjectId
+  employee               Employee @relation("EmployeeBankAccounts", fields: [employeeId], references: [id], onDelete: Cascade)
+  accountHolderName      String
+  bankName               String
+  accountType            String   @default("SAVINGS")
+  accountNumberEncrypted String
+  accountNumberLast4     String
+  ifscCodeEncrypted      String
+  ifscMasked             String
+  isPrimary              Boolean  @default(false)
+  verificationStatus     String   @default("PENDING")
+  verifiedById           String?  @db.ObjectId
+  verifiedAt             DateTime?
+  keyVersion             Int      @default(1)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@index([employeeId, isPrimary])
+}
+
+model ProfileChangeRequest {
+  id                   String    @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId           String    @db.ObjectId
+  employee             Employee  @relation("ProfileChangeEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  requestCategory      String
+  status               String    @default("PENDING_APPROVAL")
+  requestedChangesJson Json
+  previousSnapshotJson Json?
+  reason               String
+  approverRole         String    @default("HR_ADMIN")
+  assignedApproverId   String?   @db.ObjectId
+  decidedById          String?   @db.ObjectId
+  approverComment      String?
+  supportingAssetId    String?   @db.ObjectId
+  submittedAt          DateTime?
+  decidedAt            DateTime?
+  version              Int       @default(0)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([employeeId, status])
+  @@index([approverRole, status])
 }
 
 model UserSession {
@@ -151,8 +282,11 @@ model FileAsset {
 
   leaveRequests       LeaveRequest[]     @relation("LeaveRequestAttachment")
   compOffRequests     CompOffRequest[]   @relation("CompOffAttachment")
-  attendanceCheckIns  AttendanceRecord[] @relation("AttendanceCheckInSelfie")
-  attendanceCheckOuts AttendanceRecord[] @relation("AttendanceCheckOutSelfie")
+  attendanceCheckIns  AttendanceRecord[]   @relation("AttendanceCheckInSelfie")
+  attendanceCheckOuts AttendanceRecord[]   @relation("AttendanceCheckOutSelfie")
+  travelDocuments     TravelRequisition[]  @relation("TravelSupportingDoc")
+  expenseReceipts     ExpenseItem[]        @relation("ExpenseItemReceipt")
+  ticketAttachments   TicketAttachment[]   @relation("TicketAttachmentAsset")
 
   @@index([ownerEmployeeId, module])
 }
@@ -249,12 +383,15 @@ enum WorkflowEntityType {
   COMPOFF_REQUEST
   WFH_REQUEST
   ATTENDANCE_REGULARIZATION
+  TRAVEL_REQUISITION
+  EXPENSE_CLAIM
 }
 
 enum WorkflowActorRole {
   EMPLOYEE
   MANAGER
   HR_ADMIN
+  FINANCE_ADMIN
   SUPER_ADMIN
   SYSTEM
 }
@@ -264,8 +401,18 @@ enum WorkflowAction {
   ASSIGNED
   REASSIGNED
   APPROVED
+  MANAGER_APPROVED
+  FINANCE_REVIEW_STARTED
   REJECTED
   WITHDRAWN
+  RETURNED_FOR_CORRECTION
+  RESUBMITTED
+  DISCREPANCY_FLAGGED
+  REIMBURSEMENT_PROCESSING
+  PAID
+  PAYMENT_ADJUSTED
+  PAYMENT_REVERSED
+  CANCELLED
   CANCELLATION_REQUESTED
   CANCELLATION_APPROVED
   CANCELLATION_REJECTED
@@ -645,6 +792,23 @@ model WorkflowHistory {
 
   @@index([entityType, entityId, createdAt])
   @@index([actorId, createdAt])
+}
+
+model LeaveDelegation {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  delegatorId  String   @db.ObjectId
+  delegator    Employee @relation("LeaveDelegator", fields: [delegatorId], references: [id], onDelete: Cascade)
+  delegateId   String   @db.ObjectId
+  delegate     Employee @relation("LeaveDelegate", fields: [delegateId], references: [id], onDelete: Cascade)
+  startDateKey String
+  endDateKey   String
+  reason       String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([delegatorId, isActive])
+  @@index([delegateId, isActive])
 }
 
 model LeaveRolloverRun {
@@ -1174,4 +1338,1578 @@ model TaxDeclaration {
   updatedAt            DateTime             @updatedAt
 
   @@unique([employeeId, financialYear])
+}
+
+enum TravelType {
+  DOMESTIC
+  INTERNATIONAL
+}
+
+enum TravelRequisitionStatus {
+  DRAFT
+  SUBMITTED
+  MANAGER_APPROVED
+  FINANCE_REVIEW
+  APPROVED
+  REJECTED
+  RETURNED_FOR_CORRECTION
+  CANCELLED
+}
+
+enum ExpenseClaimStatus {
+  DRAFT
+  SUBMITTED
+  MANAGER_APPROVED
+  FINANCE_REVIEW
+  RETURNED_FOR_CORRECTION
+  APPROVED
+  PROCESSING
+  PAID
+  REJECTED
+  CANCELLED
+}
+
+enum ReimbursementPaymentMethod {
+  BANK_TRANSFER
+  NEFT
+  IMPS
+  RTGS
+  UPI
+  CHEQUE
+  PAYROLL_ADJUSTMENT
+}
+
+enum ReimbursementAdjustmentType {
+  DEDUCTION
+  ADDITION
+  REVERSAL
+}
+
+enum MealLimitMode {
+  COMBINED_DAILY
+  PER_MEAL
+}
+
+enum ExceptionStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ExpenseCategory {
+  id              String        @id @default(auto()) @map("_id") @db.ObjectId
+  code            String        @unique
+  name            String
+  description     String?
+  isMileage       Boolean       @default(false)
+  requiresReceipt Boolean       @default(true)
+  isActive        Boolean       @default(true)
+  createdById     String?       @db.ObjectId
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  items ExpenseItem[]
+
+  @@index([isActive, code])
+}
+
+model ExpensePolicy {
+  id                              String         @id @default(auto()) @map("_id") @db.ObjectId
+  name                            String
+  version                         Int            @default(1)
+  effectiveFromKey                String
+  effectiveToKey                  String?
+  isActive                        Boolean        @default(true)
+  baseCurrency                    String         @default("INR")
+  allowedCurrencies               String[]
+  currencyRatesJson               Json?
+  allowStandaloneClaims           Boolean        @default(true)
+  requireManagerApprovalForClaims Boolean        @default(true)
+  dailyMealLimitPaise             Int?
+  mealLimitMode                   MealLimitMode  @default(COMBINED_DAILY)
+  breakfastLimitPaise             Int?
+  lunchLimitPaise                 Int?
+  dinnerLimitPaise                Int?
+  hotelPerNightLimitPaise         Int?
+  maxHotelNights                  Int?
+  localTransportLimitPaise        Int?
+  parkingTollsLimitPaise          Int?
+  communicationLimitPaise         Int?
+  mileageRatePaisePerKm           Int?
+  receiptThresholdPaise           Int?
+  submissionDeadlineDays          Int?
+  priorApprovalThresholdPaise     Int?
+  domesticMaxTripPaise            Int?
+  internationalMaxTripPaise       Int?
+  allowedTravelClasses            String[]
+  applicableGrades                String[]
+  destinationTier                 String?
+  categoryLimitsJson              Json?
+  createdById                     String?        @db.ObjectId
+  createdAt                       DateTime       @default(now())
+  updatedAt                       DateTime       @updatedAt
+
+  claims ExpenseClaim[]
+
+  @@unique([name, version])
+  @@index([isActive, effectiveFromKey, effectiveToKey])
+}
+
+model TravelRequisition {
+  id                    String                  @id @default(auto()) @map("_id") @db.ObjectId
+  requisitionNumber     String                  @unique
+  employeeId            String                  @db.ObjectId
+  employee              Employee                @relation("TravelEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  purpose               String
+  justification         String
+  origin                String
+  destination           String
+  cityTier              String?
+  startDateKey          String
+  endDateKey            String
+  travelType            TravelType              @default(DOMESTIC)
+  transportMode         String
+  accommodationRequired Boolean                 @default(false)
+  accommodationDetails  String?
+  estimatedAmountPaise  Int
+  currency              String                  @default("INR")
+  supportingAssetId     String?                 @db.ObjectId
+  supportingAsset       FileAsset?              @relation("TravelSupportingDoc", fields: [supportingAssetId], references: [id], onDelete: SetNull)
+  status                TravelRequisitionStatus @default(DRAFT)
+  assignedManagerId     String?                 @db.ObjectId
+  assignedManager       Employee?               @relation("TravelAssignedManager", fields: [assignedManagerId], references: [id], onDelete: SetNull)
+  managerDecidedById    String?                 @db.ObjectId
+  managerDecidedAt      DateTime?
+  managerComment        String?
+  financeDecidedById    String?                 @db.ObjectId
+  financeDecidedAt      DateTime?
+  financeComment        String?
+  returnReason          String?
+  returnedById          String?                 @db.ObjectId
+  returnedAt            DateTime?
+  submittedAt           DateTime?
+  version               Int                     @default(0)
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+
+  expenseClaims ExpenseClaim[]
+
+  @@index([employeeId, status, createdAt])
+  @@index([assignedManagerId, status, createdAt])
+  @@index([status, createdAt])
+}
+
+model ExpenseClaim {
+  id                       String               @id @default(auto()) @map("_id") @db.ObjectId
+  claimNumber              String               @unique
+  employeeId               String               @db.ObjectId
+  employee                 Employee             @relation("ExpenseClaimEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  travelRequisitionId      String?              @db.ObjectId
+  travelRequisition        TravelRequisition?   @relation(fields: [travelRequisitionId], references: [id], onDelete: SetNull)
+  title                    String
+  policyId                 String?              @db.ObjectId
+  policy                   ExpensePolicy?       @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  policyVersionSnapshot    Int?
+  baseCurrency             String               @default("INR")
+  totalOriginalAmountPaise Int                  @default(0)
+  totalBaseAmountPaise     Int                  @default(0)
+  totalEligibleAmountPaise Int                  @default(0)
+  approvedExceptionPaise   Int                  @default(0)
+  approvedDeductionPaise   Int                  @default(0)
+  netPayablePaise          Int                  @default(0)
+  hasPolicyException       Boolean              @default(false)
+  exceptionStatus          ExceptionStatus      @default(NONE)
+  exceptionJustification   String?
+  exceptionDecidedById     String?              @db.ObjectId
+  exceptionDecidedAt       DateTime?
+  exceptionDecisionComment String?
+  exceptionReasons         String[]
+  discrepancyFlagged       Boolean              @default(false)
+  discrepancyNote          String?
+  status                   ExpenseClaimStatus   @default(DRAFT)
+  assignedManagerId        String?              @db.ObjectId
+  assignedManager          Employee?            @relation("ExpenseAssignedManager", fields: [assignedManagerId], references: [id], onDelete: SetNull)
+  managerDecidedById       String?              @db.ObjectId
+  managerDecidedAt         DateTime?
+  managerComment           String?
+  financeDecidedById       String?              @db.ObjectId
+  financeDecidedAt         DateTime?
+  financeComment           String?
+  returnReason             String?
+  returnedById             String?              @db.ObjectId
+  returnedAt               DateTime?
+  submittedAt              DateTime?
+  version                  Int                  @default(0)
+  createdAt                DateTime             @default(now())
+  updatedAt                DateTime             @updatedAt
+
+  items         ExpenseItem[]
+  reimbursement ReimbursementRecord?
+
+  @@index([employeeId, status, createdAt])
+  @@index([assignedManagerId, status, createdAt])
+  @@index([status, createdAt])
+  @@index([travelRequisitionId])
+}
+
+model ExpenseItem {
+  id                  String          @id @default(auto()) @map("_id") @db.ObjectId
+  claimId             String          @db.ObjectId
+  claim               ExpenseClaim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  categoryId          String          @db.ObjectId
+  category            ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  expenseDateKey      String
+  description         String
+  businessPurpose     String
+  distanceKm          Float?
+  nights              Int?
+  mealType            String?
+  amountSmallestUnit  Int
+  currency            String          @default("INR")
+  conversionRateBps   Int             @default(10000)
+  baseAmountPaise     Int
+  policyLimitPaise    Int?
+  eligibleAmountPaise Int             @default(0)
+  receiptAssetId      String?         @db.ObjectId
+  receiptAsset        FileAsset?      @relation("ExpenseItemReceipt", fields: [receiptAssetId], references: [id], onDelete: SetNull)
+  exceedsPolicyLimit  Boolean         @default(false)
+  policyViolationNote String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([claimId])
+  @@index([categoryId])
+}
+
+model ReimbursementRecord {
+  id                 String                     @id @default(auto()) @map("_id") @db.ObjectId
+  claimId            String                     @unique @db.ObjectId
+  claim              ExpenseClaim               @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  employeeId         String                     @db.ObjectId
+  employee           Employee                   @relation("ReimbursementEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  grossApprovedPaise Int
+  deductionsPaise    Int                        @default(0)
+  deductionReason    String?
+  finalPayablePaise  Int
+  currency           String                     @default("INR")
+  paymentReference   String?                    @unique
+  paymentDateKey     String?
+  paymentMethod      ReimbursementPaymentMethod?
+  processedById      String?                    @db.ObjectId
+  paidAt             DateTime?
+  isImmutable        Boolean                    @default(false)
+  version            Int                        @default(0)
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+
+  adjustments ReimbursementAdjustment[]
+
+  @@index([employeeId, paidAt])
+}
+
+model ReimbursementAdjustment {
+  id              String                      @id @default(auto()) @map("_id") @db.ObjectId
+  reimbursementId String                      @db.ObjectId
+  reimbursement   ReimbursementRecord         @relation(fields: [reimbursementId], references: [id], onDelete: Cascade)
+  type            ReimbursementAdjustmentType
+  deltaPaise      Int
+  reason          String
+  createdById     String                      @db.ObjectId
+  createdAt       DateTime                    @default(now())
+
+  @@index([reimbursementId, createdAt])
+}
+
+enum PerformanceCycleType {
+  QUARTERLY
+  HALF_YEARLY
+  ANNUAL
+  CUSTOM
+}
+
+enum PerformanceCycleStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  REVIEW_IN_PROGRESS
+  COMPLETED
+  ARCHIVED
+}
+
+enum PerformanceParticipantStatus {
+  INCLUDED
+  EXCLUDED
+}
+
+enum PerformanceGoalStatus {
+  DRAFT
+  SUBMITTED
+  CHANGES_REQUESTED
+  APPROVED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum PerformanceGoalPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum PerformanceReviewStatus {
+  NOT_STARTED
+  SELF_ASSESSMENT_DRAFT
+  SELF_ASSESSMENT_SUBMITTED
+  RETURNED_FOR_CORRECTION
+  MANAGER_EVALUATION_DRAFT
+  MANAGER_EVALUATION_SUBMITTED
+  DISCUSSION_SCHEDULED
+  DISCUSSION_COMPLETED
+  FINALIZED
+  ACKNOWLEDGED
+  DISAGREED
+}
+
+enum DevelopmentActionStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  ON_HOLD
+  CANCELLED
+}
+
+model PerformanceRatingScale {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  name        String   @unique
+  description String?
+  levelsJson  Json
+  isActive    Boolean  @default(true)
+  createdById String?  @db.ObjectId
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  templates PerformanceReviewTemplate[]
+}
+
+model PerformanceCompetency {
+  id                   String   @id @default(auto()) @map("_id") @db.ObjectId
+  code                 String   @unique
+  name                 String
+  description          String
+  category             String
+  applicableRoles      String[]
+  behavioralIndicators String?
+  isActive             Boolean  @default(true)
+  createdById          String?  @db.ObjectId
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model PerformanceGoalCategory {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  code        String   @unique
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdById String?  @db.ObjectId
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  goals PerformanceGoal[]
+}
+
+model PerformanceReviewTemplate {
+  id                      String                 @id @default(auto()) @map("_id") @db.ObjectId
+  name                    String                 @unique
+  description             String?
+  ratingScaleId           String                 @db.ObjectId
+  ratingScale             PerformanceRatingScale @relation(fields: [ratingScaleId], references: [id], onDelete: Restrict)
+  requireGoalWeights      Boolean                @default(false)
+  targetTotalWeight       Int                    @default(100)
+  useNumericScore         Boolean                @default(true)
+  requireSelfAssessment   Boolean                @default(true)
+  requireDiscussion       Boolean                @default(true)
+  requireHrSignoff        Boolean                @default(false)
+  allowEmployeeGoalCreate Boolean                @default(true)
+  allowEmployeeDisagree   Boolean                @default(true)
+  competencyIds           String[]               @db.ObjectId
+  isActive                Boolean                @default(true)
+  createdById             String?                @db.ObjectId
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+
+  cycles PerformanceCycle[]
+}
+
+model PerformanceCycle {
+  id                         String                    @id @default(auto()) @map("_id") @db.ObjectId
+  name                       String                    @unique
+  description                String?
+  cycleType                  PerformanceCycleType      @default(QUARTERLY)
+  periodStartKey             String
+  periodEndKey               String
+  goalStartKey               String
+  goalDeadlineKey            String
+  progressDeadlineKey        String?
+  selfAssessmentStartKey     String
+  selfAssessmentDeadlineKey  String
+  managerReviewStartKey      String
+  managerReviewDeadlineKey   String
+  discussionWindowEndKey     String?
+  acknowledgementDeadlineKey String?
+  finalizationDateKey        String?
+  applicableDepartments      String[]
+  applicableLocations        String[]
+  allowOverlap               Boolean                   @default(false)
+  templateId                 String                    @db.ObjectId
+  template                   PerformanceReviewTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  templateSnapshot           Json?
+  ratingScaleSnapshot        Json?
+  competenciesSnapshot       Json?
+  status                     PerformanceCycleStatus    @default(DRAFT)
+  launchedAt                 DateTime?
+  completedAt                DateTime?
+  version                    Int                       @default(0)
+  createdById                String?                   @db.ObjectId
+  createdAt                  DateTime                  @default(now())
+  updatedAt                  DateTime                  @updatedAt
+
+  participants PerformanceCycleParticipant[]
+  goals        PerformanceGoal[]
+  reviews      PerformanceReview[]
+  devActions   PerformanceDevelopmentAction[]
+
+  @@index([status, periodStartKey, periodEndKey])
+}
+
+model PerformanceCycleParticipant {
+  id                      String                       @id @default(auto()) @map("_id") @db.ObjectId
+  cycleId                 String                       @db.ObjectId
+  cycle                   PerformanceCycle             @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  employeeId              String                       @db.ObjectId
+  employee                Employee                     @relation("PerfParticipantEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewerId              String?                      @db.ObjectId
+  reviewerAssignmentBasis String?
+  status                  PerformanceParticipantStatus @default(INCLUDED)
+  exclusionReason         String?
+  joinedMidCycle          Boolean                      @default(false)
+  createdAt               DateTime                     @default(now())
+  updatedAt               DateTime                     @updatedAt
+
+  @@unique([cycleId, employeeId])
+  @@index([reviewerId])
+}
+
+model PerformanceGoal {
+  id                String                  @id @default(auto()) @map("_id") @db.ObjectId
+  cycleId           String                  @db.ObjectId
+  cycle             PerformanceCycle        @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  employeeId        String                  @db.ObjectId
+  employee          Employee                @relation("PerfGoalEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  createdById       String                  @db.ObjectId
+  categoryId        String                  @db.ObjectId
+  category          PerformanceGoalCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  title             String
+  description       String
+  businessPurpose   String?
+  measurementMethod String?
+  baselineValue     String?
+  targetValue       String?
+  unitOfMeasurement String?
+  startDateKey      String
+  dueDateKey        String
+  priority          PerformanceGoalPriority @default(MEDIUM)
+  weightPercent     Int?
+  progressPercent   Int                     @default(0)
+  actualValue       String?
+  status            PerformanceGoalStatus   @default(DRAFT)
+  reviewerId        String?                 @db.ObjectId
+  managerComment    String?
+  decidedById       String?                 @db.ObjectId
+  decidedAt         DateTime?
+  version           Int                     @default(0)
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  progressLogs PerformanceGoalProgress[]
+
+  @@index([cycleId, employeeId, status])
+  @@index([reviewerId, status])
+}
+
+model PerformanceGoalProgress {
+  id              String          @id @default(auto()) @map("_id") @db.ObjectId
+  goalId          String          @db.ObjectId
+  goal            PerformanceGoal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  actorId         String          @db.ObjectId
+  actorRole       String
+  progressPercent Int
+  actualValue     String?
+  updateDateKey   String
+  progressNote    String
+  blockers        String?
+  managerFeedback String?
+  createdAt       DateTime        @default(now())
+
+  @@index([goalId, createdAt])
+}
+
+model PerformanceReview {
+  id                             String                  @id @default(auto()) @map("_id") @db.ObjectId
+  cycleId                        String                  @db.ObjectId
+  cycle                          PerformanceCycle        @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  employeeId                     String                  @db.ObjectId
+  employee                       Employee                @relation("PerfReviewEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewerId                     String?                 @db.ObjectId
+  status                         PerformanceReviewStatus @default(NOT_STARTED)
+  selfGoalAssessmentsJson        Json?
+  selfCompetencyAssessmentsJson  Json?
+  selfKeyAchievements            String?
+  selfChallenges                 String?
+  selfDevelopmentNeeds           String?
+  selfOverallComment             String?
+  selfSubmittedAt                DateTime?
+  managerGoalEvaluationsJson     Json?
+  managerCompetencyEvaluationsJson Json?
+  managerStrengths               String?
+  managerImprovements            String?
+  managerKeyAchievements         String?
+  managerDevelopmentRecs         String?
+  managerOverallComment          String?
+  hrRestrictedNotes              String?
+  calculatedScore                Float?
+  overallRatingValue             Int?
+  overallRatingLabel             String?
+  managerSubmittedAt             DateTime?
+  discussionDateKey              String?
+  discussionStatus               String?
+  discussionMeetingNotes         String?
+  discussionEmployeeComment      String?
+  discussionAgreedAchievements   String?
+  discussionAgreedImprovements   String?
+  discussionFollowUpDateKey      String?
+  discussionWaived               Boolean                 @default(false)
+  finalizedById                  String?                 @db.ObjectId
+  finalizedAt                    DateTime?
+  acknowledgementStatus          String?
+  acknowledgementComment         String?
+  acknowledgedAt                 DateTime?
+  isImmutable                    Boolean                 @default(false)
+  currentVersionNumber           Int                     @default(1)
+  version                        Int                     @default(0)
+  createdAt                      DateTime                @default(now())
+  updatedAt                      DateTime                @updatedAt
+
+  versions   PerformanceReviewVersion[]
+  devActions PerformanceDevelopmentAction[]
+
+  @@unique([cycleId, employeeId])
+  @@index([reviewerId, status])
+  @@index([employeeId, status])
+}
+
+model PerformanceReviewVersion {
+  id            String            @id @default(auto()) @map("_id") @db.ObjectId
+  reviewId      String            @db.ObjectId
+  review        PerformanceReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  versionNumber Int
+  action        String
+  snapshotJson  Json
+  reason        String?
+  actorId       String            @db.ObjectId
+  createdAt     DateTime          @default(now())
+
+  @@index([reviewId, versionNumber])
+}
+
+model PerformanceDevelopmentAction {
+  id                     String                  @id @default(auto()) @map("_id") @db.ObjectId
+  reviewId               String?                 @db.ObjectId
+  review                 PerformanceReview?      @relation(fields: [reviewId], references: [id], onDelete: SetNull)
+  cycleId                String?                 @db.ObjectId
+  cycle                  PerformanceCycle?       @relation(fields: [cycleId], references: [id], onDelete: SetNull)
+  employeeId             String                  @db.ObjectId
+  employee               Employee                @relation("PerfDevEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  createdById            String                  @db.ObjectId
+  objective              String
+  competencyName         String?
+  actionDescription      String
+  trainingRecommendation String?
+  responsiblePerson      String?
+  targetDateKey          String
+  priority               PerformanceGoalPriority @default(MEDIUM)
+  status                 DevelopmentActionStatus @default(NOT_STARTED)
+  employeeComment        String?
+  managerComment         String?
+  completionEvidence     String?
+  version                Int                     @default(0)
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+
+  @@index([employeeId, status])
+  @@index([cycleId])
+}
+
+// ============================================================================
+// Stage 8: Learning Management System (LMS) — Strict Two-Model Architecture
+// ============================================================================
+
+enum CourseStatus {
+  DRAFT
+  PUBLISHED
+  UNPUBLISHED
+  ARCHIVED
+}
+
+enum CourseDifficulty {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+}
+
+enum CourseVisibility {
+  ALL_EMPLOYEES
+  DEPARTMENT_RESTRICTED
+  DESIGNATION_RESTRICTED
+  PRIVATE_ASSIGNED
+}
+
+enum EnrollmentSource {
+  SELF_ENROLLED
+  HR_ASSIGNED
+  MANAGER_RECOMMENDED
+  MANAGER_ASSIGNED
+  DEPARTMENT_ASSIGNED
+  DESIGNATION_ASSIGNED
+  GROUP_ASSIGNED
+  MANDATORY_ORG
+  LEARNING_PATH
+  PERFORMANCE_DEV_ACTION
+}
+
+enum EnrollmentStatus {
+  ASSIGNED
+  ENROLLED
+  IN_PROGRESS
+  SUBMITTED
+  COMPLETED
+  FAILED
+  OVERDUE
+  CANCELLED
+  WITHDRAWN
+  EXPIRED
+}
+
+model Course {
+  id                    String           @id @default(auto()) @map("_id") @db.ObjectId
+  courseCode            String           @unique
+  title                 String
+  slug                  String           @unique
+  shortDescription      String
+  description           String
+  category              String
+  courseType            String
+  difficulty            CourseDifficulty @default(BEGINNER)
+  language              String           @default("English")
+  instructorJson        Json?
+  thumbnailAssetId      String?          @db.ObjectId
+  durationMinutes       Int              @default(60)
+  learningObjectives    String[]
+  skills                String[]
+  tags                  String[]
+  prerequisites         String[]
+  targetAudienceJson    Json?
+  modulesJson           Json?
+  assessmentsJson       Json?
+  assignmentsJson       Json?
+  learningPathConfigJson Json?
+  certificateConfigJson Json?
+  enrollmentConfigJson  Json?
+  completionConfigJson  Json?
+  renewalConfigJson     Json?
+  feedbackConfigJson    Json?
+  visibility            CourseVisibility @default(ALL_EMPLOYEES)
+  status                CourseStatus     @default(DRAFT)
+  isMandatory           Boolean          @default(false)
+  publishedAt           DateTime?
+  availableFromKey      String?
+  availableUntilKey     String?
+  enrollmentDeadlineKey String?
+  completionDeadlineKey String?
+  createdById           String?          @db.ObjectId
+  updatedById           String?          @db.ObjectId
+  archivedAt            DateTime?
+  version               Int              @default(0)
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  enrollments CourseEnrollment[]
+
+  @@index([status, category])
+  @@index([status, isMandatory])
+  @@index([publishedAt])
+  @@index([courseType, difficulty])
+}
+
+model CourseEnrollment {
+  id                        String           @id @default(auto()) @map("_id") @db.ObjectId
+  courseId                  String           @db.ObjectId
+  course                    Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  employeeId                String           @db.ObjectId
+  employee                  Employee         @relation("CourseEnrollmentEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  enrollmentSource          EnrollmentSource @default(SELF_ENROLLED)
+  assignedById              String?          @db.ObjectId
+  recommendedById           String?          @db.ObjectId
+  recommendationReason      String?
+  developmentActionId       String?          @db.ObjectId
+  status                    EnrollmentStatus @default(ENROLLED)
+  isMandatorySnapshot       Boolean          @default(false)
+  enrolledAt                DateTime         @default(now())
+  startedAt                 DateTime?
+  lastAccessedAt            DateTime?
+  completedAt               DateTime?
+  dueDateKey                String?
+  withdrawnAt               DateTime?
+  overdueAt                 DateTime?
+  expiresAt                 DateTime?
+  progressPercentage        Int              @default(0)
+  moduleProgressJson        Json?
+  lessonProgressJson        Json?
+  assessmentAttemptsJson    Json?
+  assignmentSubmissionsJson Json?
+  finalScore                Float?
+  completionSnapshotJson    Json?
+  certificateDataJson       Json?
+  feedbackJson              Json?
+  renewalDataJson           Json?
+  lastAccessedModuleId      String?
+  lastAccessedLessonId      String?
+  workflowHistoryJson       Json?
+  version                   Int              @default(0)
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
+
+  @@unique([courseId, employeeId])
+  @@index([employeeId, status])
+  @@index([courseId, status])
+  @@index([dueDateKey, status])
+  @@index([completedAt])
+}
+
+// ============================================================================
+// Stage 9: Employee Engagement Management
+// ============================================================================
+
+enum RecognitionVisibility {
+  PUBLIC
+  PRIVATE
+  RECIPIENT_ONLY
+  MANAGER_VISIBLE
+}
+
+enum ModerationStatus {
+  APPROVED
+  HIDDEN
+  FLAGGED
+}
+
+enum EngagementSurveyKind {
+  SURVEY
+  POLL
+  ENPS
+  PULSE
+}
+
+enum EngagementLifecycleStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  COMPLETED
+  ARCHIVED
+}
+
+enum SuggestionStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  NEEDS_CLARIFICATION
+  ACCEPTED
+  REJECTED
+  IN_PROGRESS
+  IMPLEMENTED
+  CLOSED
+}
+
+enum ActionPlanStatus {
+  OPEN
+  PLANNED
+  IN_PROGRESS
+  BLOCKED
+  COMPLETED
+  CANCELLED
+}
+
+model EngagementConfig {
+  id                        String   @id @default(auto()) @map("_id") @db.ObjectId
+  singletonKey              String   @unique @default("DEFAULT")
+  pointsEnabled             Boolean  @default(true)
+  leaderboardsEnabled       Boolean  @default(true)
+  rewardsEnabled            Boolean  @default(true)
+  selfRecognitionAllowed    Boolean  @default(false)
+  dailyRecognitionLimit     Int      @default(5)
+  monthlyRecognitionLimit   Int      @default(30)
+  minAnonymousGroupSize     Int      @default(5)
+  recognitionCategoriesJson Json?
+  suggestionCategoriesJson  Json?
+  announcementCategoriesJson Json?
+  updatedById               String?  @db.ObjectId
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+}
+
+model Recognition {
+  id               String                @id @default(auto()) @map("_id") @db.ObjectId
+  recognizerId     String                @db.ObjectId
+  recognizer       Employee              @relation("RecognitionSender", fields: [recognizerId], references: [id], onDelete: Cascade)
+  recipientId      String                @db.ObjectId
+  recipient        Employee              @relation("RecognitionRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  recognitionType  String                @default("PEER")
+  category         String
+  message          String
+  visibility       RecognitionVisibility @default(PUBLIC)
+  badgeId          String?               @db.ObjectId
+  pointsAwarded    Int                   @default(0)
+  moderationStatus ModerationStatus      @default(APPROVED)
+  moderationReason String?
+  moderatedById    String?               @db.ObjectId
+  reactionsJson    Json?
+  commentsJson     Json?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  @@index([recipientId, createdAt])
+  @@index([recognizerId, createdAt])
+  @@index([visibility, moderationStatus, createdAt])
+}
+
+model EngagementBadge {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  code        String   @unique
+  name        String
+  description String
+  icon        String   @default("Award")
+  category    String
+  awardMode   String   @default("MANUAL")
+  pointsValue Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdById String?  @db.ObjectId
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  awards EmployeeBadge[]
+}
+
+model EmployeeBadge {
+  id            String          @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId    String          @db.ObjectId
+  employee      Employee        @relation("BadgeRecipient", fields: [employeeId], references: [id], onDelete: Cascade)
+  badgeId       String          @db.ObjectId
+  badge         EngagementBadge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  awardSource   String          @default("MANUAL")
+  awardedById   String?         @db.ObjectId
+  reason        String
+  referenceType String?
+  referenceId   String?
+  isRevoked     Boolean         @default(false)
+  revokedReason String?
+  revokedById   String?         @db.ObjectId
+  revokedAt     DateTime?
+  createdAt     DateTime        @default(now())
+
+  @@index([employeeId, isRevoked])
+}
+
+model PointTransaction {
+  id              String    @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId      String    @db.ObjectId
+  employee        Employee  @relation("PointsEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  transactionType String
+  points          Int
+  sourceType      String
+  sourceId        String?
+  reason          String
+  expiresAt       DateTime?
+  createdById     String?   @db.ObjectId
+  createdAt       DateTime  @default(now())
+
+  @@index([employeeId, createdAt])
+}
+
+model EngagementReward {
+  id               String   @id @default(auto()) @map("_id") @db.ObjectId
+  name             String   @unique
+  description      String
+  pointsRequired   Int
+  maxPerEmployee   Int      @default(0)
+  requiresApproval Boolean  @default(true)
+  isActive         Boolean  @default(true)
+  createdById      String?  @db.ObjectId
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  redemptions RewardRedemption[]
+}
+
+model RewardRedemption {
+  id            String           @id @default(auto()) @map("_id") @db.ObjectId
+  rewardId      String           @db.ObjectId
+  reward        EngagementReward @relation(fields: [rewardId], references: [id], onDelete: Cascade)
+  employeeId    String           @db.ObjectId
+  employee      Employee         @relation("RewardEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  pointsSpent   Int
+  status        String           @default("PENDING")
+  reviewedById  String?          @db.ObjectId
+  reviewComment String?
+  version       Int              @default(0)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([employeeId, status])
+}
+
+model EngagementSurvey {
+  id                    String                    @id @default(auto()) @map("_id") @db.ObjectId
+  title                 String
+  description           String?
+  surveyKind            EngagementSurveyKind      @default(SURVEY)
+  category              String                    @default("General")
+  status                EngagementLifecycleStatus @default(DRAFT)
+  isAnonymous           Boolean                   @default(true)
+  allowMultipleChoice   Boolean                   @default(false)
+  maxSelections         Int                       @default(1)
+  minReportingThreshold Int                       @default(5)
+  targetAudienceJson    Json?
+  questionsJson         Json?
+  pulseFrequency        String?
+  startDateKey          String
+  endDateKey            String
+  createdById           String?                   @db.ObjectId
+  version               Int                       @default(0)
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+
+  participations EngagementSurveyParticipation[]
+  responses      EngagementSurveyResponse[]
+
+  @@index([surveyKind, status])
+}
+
+model EngagementSurveyParticipation {
+  id          String           @id @default(auto()) @map("_id") @db.ObjectId
+  surveyId    String           @db.ObjectId
+  survey      EngagementSurvey @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  employeeId  String           @db.ObjectId
+  employee    Employee         @relation("SurveyParticipant", fields: [employeeId], references: [id], onDelete: Cascade)
+  periodKey   String           @default("DEFAULT")
+  submittedAt DateTime         @default(now())
+
+  @@unique([surveyId, employeeId, periodKey])
+}
+
+model EngagementSurveyResponse {
+  id                 String           @id @default(auto()) @map("_id") @db.ObjectId
+  surveyId           String           @db.ObjectId
+  survey             EngagementSurvey @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  periodKey          String           @default("DEFAULT")
+  respondentId       String?          @db.ObjectId
+  departmentSnapshot String?
+  answersJson        Json?
+  enpsScore          Int?
+  enpsCategory       String?
+  submittedAt        DateTime         @default(now())
+
+  @@index([surveyId, periodKey])
+}
+
+model EngagementSuggestion {
+  id            String           @id @default(auto()) @map("_id") @db.ObjectId
+  submitterId   String?          @db.ObjectId
+  isAnonymous   Boolean          @default(false)
+  title         String
+  description   String
+  category      String
+  status        SuggestionStatus @default(SUBMITTED)
+  assignedToId  String?          @db.ObjectId
+  priority      String           @default("MEDIUM")
+  internalNotes String?
+  publicUpdate  String?
+  historyJson   Json?
+  version       Int              @default(0)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([status, createdAt])
+  @@index([assignedToId])
+}
+
+model EngagementAnnouncement {
+  id                     String   @id @default(auto()) @map("_id") @db.ObjectId
+  title                  String
+  summary                String
+  content                String
+  category               String
+  priority               String   @default("NORMAL")
+  isPinned               Boolean  @default(false)
+  requiresAcknowledgement Boolean @default(false)
+  allowReactions         Boolean  @default(true)
+  allowComments          Boolean  @default(true)
+  targetAudienceJson     Json?
+  attachmentAssetId      String?  @db.ObjectId
+  status                 String   @default("DRAFT")
+  publishDateKey         String?
+  expiryDateKey          String?
+  reactionsJson          Json?
+  commentsJson           Json?
+  createdById            String?  @db.ObjectId
+  version                Int      @default(0)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  acknowledgements AnnouncementAcknowledgement[]
+
+  @@index([status, isPinned, createdAt])
+}
+
+model AnnouncementAcknowledgement {
+  id             String                 @id @default(auto()) @map("_id") @db.ObjectId
+  announcementId String                 @db.ObjectId
+  announcement   EngagementAnnouncement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  employeeId     String                 @db.ObjectId
+  employee       Employee               @relation("AnnouncementAckEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  acknowledgedAt DateTime               @default(now())
+
+  @@unique([announcementId, employeeId])
+}
+
+model EngagementEvent {
+  id                      String   @id @default(auto()) @map("_id") @db.ObjectId
+  title                   String
+  description             String
+  category                String
+  venue                   String?
+  meetingLink             String?
+  eventDateKey            String
+  startTime               String?
+  endTime                 String?
+  registrationDeadlineKey String?
+  capacity                Int      @default(0)
+  targetAudienceJson      Json?
+  status                  String   @default("DRAFT")
+  organizerId             String?  @db.ObjectId
+  version                 Int      @default(0)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  registrations EventRegistration[]
+
+  @@index([status, eventDateKey])
+}
+
+model EventRegistration {
+  id           String          @id @default(auto()) @map("_id") @db.ObjectId
+  eventId      String          @db.ObjectId
+  event        EngagementEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  employeeId   String          @db.ObjectId
+  employee     Employee        @relation("EventRegEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  status       String          @default("REGISTERED")
+  attended     Boolean         @default(false)
+  feedbackJson Json?
+  registeredAt DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@unique([eventId, employeeId])
+  @@index([eventId, status])
+}
+
+model EngagementActionPlan {
+  id                 String           @id @default(auto()) @map("_id") @db.ObjectId
+  title              String
+  description        String
+  sourceSurveyId     String?          @db.ObjectId
+  category           String           @default("Culture")
+  ownerId            String?          @db.ObjectId
+  department         String?
+  priority           String           @default("MEDIUM")
+  dueDateKey         String
+  expectedOutcome    String?
+  status             ActionPlanStatus @default(OPEN)
+  progressNotes      String?
+  completionEvidence String?
+  completedAt        DateTime?
+  createdById        String?          @db.ObjectId
+  version            Int              @default(0)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@index([status, dueDateKey])
+  @@index([ownerId])
+}
+
+// ============================================================================
+// STAGE 10 — ORGANIZATION MANAGEMENT
+// ============================================================================
+
+model OrgTeam {
+  id           String     @id @default(auto()) @map("_id") @db.ObjectId
+  name         String
+  code         String     @unique
+  description  String?
+  departmentId String     @db.ObjectId
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  leadId       String?    @db.ObjectId
+  isActive     Boolean    @default(true)
+  archivedAt   DateTime?
+  employees    Employee[]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([departmentId, isActive])
+}
+
+model OrgDesignation {
+  id          String     @id @default(auto()) @map("_id") @db.ObjectId
+  title       String     @unique
+  code        String     @unique
+  description String?
+  levelOrder  Int        @default(1)
+  isActive    Boolean    @default(true)
+  archivedAt  DateTime?
+  employees   Employee[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([isActive, levelOrder])
+}
+
+model OrgJobGrade {
+  id          String     @id @default(auto()) @map("_id") @db.ObjectId
+  name        String     @unique
+  code        String     @unique
+  bandLevel   Int        @default(1)
+  description String?
+  isActive    Boolean    @default(true)
+  archivedAt  DateTime?
+  employees   Employee[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([isActive, bandLevel])
+}
+
+model OrgOfficeLocation {
+  id         String     @id @default(auto()) @map("_id") @db.ObjectId
+  name       String     @unique
+  code       String     @unique
+  city       String
+  state      String?
+  country    String     @default("India")
+  address    String?
+  timezone   String     @default("Asia/Kolkata")
+  isActive   Boolean    @default(true)
+  archivedAt DateTime?
+  employees  Employee[]
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@index([isActive, city])
+}
+
+model OrgLifecycleEvent {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId    String   @db.ObjectId
+  employee      Employee @relation("OrgLifecycleEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  eventType     String
+  effectiveDate String
+  reason        String
+  notes         String?
+  previousJson  Json?
+  nextJson      Json?
+  actorId       String?  @db.ObjectId
+  createdAt     DateTime @default(now())
+
+  @@index([employeeId, createdAt])
+  @@index([eventType, effectiveDate])
+}
+
+model OrgSkill {
+  id               String    @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId       String    @db.ObjectId
+  employee         Employee  @relation("OrgSkillEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  name             String
+  category         String    @default("Technical")
+  proficiency      String    @default("INTERMEDIATE")
+  yearsExperience  Float?
+  endorsedById     String?   @db.ObjectId
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([employeeId, name])
+  @@index([employeeId, category])
+}
+
+model OrgCertification {
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId         String    @db.ObjectId
+  employee           Employee  @relation("OrgCertEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  name               String
+  issuingOrg         String
+  credentialId       String?
+  issuedDateKey      String
+  expiryDateKey      String?
+  fileAssetId        String?   @db.ObjectId
+  verificationStatus String    @default("PENDING")
+  verifiedById       String?   @db.ObjectId
+  verifiedAt         DateTime?
+  rejectionReason    String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([employeeId, verificationStatus])
+  @@index([expiryDateKey])
+}
+
+model OrgSettings {
+  id                           String   @id @default(auto()) @map("_id") @db.ObjectId
+  companyName                  String   @default("Employee Portal Organization")
+  defaultProbationDays         Int      @default(90)
+  defaultNoticeDays            Int      @default(60)
+  allowEmployeeDirectoryExport Boolean  @default(false)
+  showPhoneInDirectory         Boolean  @default(false)
+  showPersonalEmailInDirectory Boolean  @default(false)
+  maxOrgChartDepth             Int      @default(6)
+  updatedById                  String?  @db.ObjectId
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
+}
+
+// ============================================================================
+// STAGE 11 — SERVICE DESK MANAGEMENT SYSTEM
+// ============================================================================
+
+model TicketSequence {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  prefix    String   @unique
+  nextSeq   Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+model ServiceCategory {
+  id                 String               @id @default(auto()) @map("_id") @db.ObjectId
+  department         String
+  name               String
+  code               String               @unique
+  description        String?
+  subcategoriesJson  Json?
+  defaultPriority    String               @default("MEDIUM")
+  isConfidential     Boolean              @default(false)
+  isSecurityIncident Boolean              @default(false)
+  isActive           Boolean              @default(true)
+  sortOrder          Int                  @default(0)
+  tickets            ServiceTicket[]
+  catalogItems       ServiceCatalogItem[]
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  @@index([department, isActive])
+}
+
+model ServiceSlaPolicy {
+  id                   String               @id @default(auto()) @map("_id") @db.ObjectId
+  name                 String
+  code                 String               @unique
+  department           String
+  categoryId           String?              @db.ObjectId
+  priority             String               @default("MEDIUM")
+  firstResponseMinutes Int                  @default(240)
+  resolutionMinutes    Int                  @default(1440)
+  warningPercent       Int                  @default(80)
+  useBusinessHours     Boolean              @default(true)
+  businessStartHour    Int                  @default(9)
+  businessEndHour      Int                  @default(18)
+  workingDaysJson      Json?
+  timezone             String               @default("Asia/Kolkata")
+  pauseStatusesJson    Json?
+  isActive             Boolean              @default(true)
+  catalogItems         ServiceCatalogItem[]
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@index([department, priority, isActive])
+}
+
+model ServiceCatalogItem {
+  id                 String            @id @default(auto()) @map("_id") @db.ObjectId
+  name               String
+  code               String            @unique
+  description        String?
+  department         String
+  categoryId         String?           @db.ObjectId
+  category           ServiceCategory?  @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subcategory        String?
+  instructions       String?
+  requiredFieldsJson Json?
+  attachmentRequired Boolean           @default(false)
+  requiresApproval   Boolean           @default(false)
+  approvalFlowJson   Json?
+  defaultPriority    String            @default("MEDIUM")
+  slaPolicyId        String?           @db.ObjectId
+  slaPolicy          ServiceSlaPolicy? @relation(fields: [slaPolicyId], references: [id], onDelete: SetNull)
+  eligibleRolesJson  Json?
+  effectiveFromKey   String?
+  effectiveToKey     String?
+  isActive           Boolean           @default(true)
+  tickets            ServiceTicket[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@index([department, isActive])
+}
+
+model ServiceAgent {
+  id                    String   @id @default(auto()) @map("_id") @db.ObjectId
+  employeeId            String   @db.ObjectId
+  employee              Employee @relation("ServiceAgentEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  department            String
+  canHandleConfidential Boolean  @default(false)
+  canHandleSecurity     Boolean  @default(false)
+  maxOpenTickets        Int      @default(25)
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([employeeId, department])
+  @@index([department, isActive])
+}
+
+model ServiceTicket {
+  id                 String                @id @default(auto()) @map("_id") @db.ObjectId
+  ticketNumber       String                @unique
+  requesterId        String                @db.ObjectId
+  requester          Employee              @relation("ServiceTicketRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  department         String
+  categoryId         String?               @db.ObjectId
+  category           ServiceCategory?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subcategory        String?
+  catalogItemId      String?               @db.ObjectId
+  catalogItem        ServiceCatalogItem?   @relation(fields: [catalogItemId], references: [id], onDelete: SetNull)
+  subject            String
+  description        String
+  requestType        String                @default("REQUEST")
+  priority           String                @default("MEDIUM")
+  status             String                @default("SUBMITTED")
+  assignedToId       String?               @db.ObjectId
+  assignedTo         Employee?             @relation("ServiceTicketAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  locationName       String?
+  isConfidential     Boolean               @default(false)
+  isSecurityIncident Boolean               @default(false)
+  formDataJson       Json?
+  linkedModule       String?
+  linkedRecordId     String?
+  relatedAssetId     String?               @db.ObjectId
+  firstResponseDueAt DateTime?
+  resolutionDueAt    DateTime?
+  firstRespondedAt   DateTime?
+  resolvedAt         DateTime?
+  closedAt           DateTime?
+  slaPausedAt        DateTime?
+  slaTotalPausedMs   Int                   @default(0)
+  slaBreached        Boolean               @default(false)
+  slaWarningSent     Boolean               @default(false)
+  escalationLevel    Int                   @default(0)
+  escalatedAt        DateTime?
+  resolutionSummary  String?
+  rejectionReason    String?
+  submissionKey      String?
+  version            Int                   @default(0)
+  isDemo             Boolean               @default(false)
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  messages           TicketMessage[]
+  attachments        TicketAttachment[]
+  statusHistory      TicketStatusHistory[]
+  approvals          TicketApproval[]
+  escalations        TicketEscalation[]
+  feedback           TicketFeedback?
+
+  @@index([requesterId, status, createdAt])
+  @@index([department, status, priority])
+  @@index([assignedToId, status])
+  @@index([isDemo])
+}
+
+model TicketMessage {
+  id                String        @id @default(auto()) @map("_id") @db.ObjectId
+  ticketId          String        @db.ObjectId
+  ticket            ServiceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorId          String        @db.ObjectId
+  body              String
+  messageType       String        @default("COMMENT")
+  isInternal        Boolean       @default(false)
+  attachmentIdsJson Json?
+  createdAt         DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+model TicketAttachment {
+  id           String        @id @default(auto()) @map("_id") @db.ObjectId
+  ticketId     String        @db.ObjectId
+  ticket       ServiceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  fileAssetId  String        @db.ObjectId
+  fileAsset    FileAsset     @relation("TicketAttachmentAsset", fields: [fileAssetId], references: [id], onDelete: Cascade)
+  uploadedById String        @db.ObjectId
+  isInternal   Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+
+  @@index([ticketId])
+  @@index([fileAssetId])
+}
+
+model TicketStatusHistory {
+  id         String        @id @default(auto()) @map("_id") @db.ObjectId
+  ticketId   String        @db.ObjectId
+  ticket     ServiceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  fromStatus String?
+  toStatus   String
+  actorId    String?       @db.ObjectId
+  reason     String?
+  createdAt  DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+model TicketApproval {
+  id            String        @id @default(auto()) @map("_id") @db.ObjectId
+  ticketId      String        @db.ObjectId
+  ticket        ServiceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  stepOrder     Int           @default(1)
+  approverRole  String
+  approverId    String?       @db.ObjectId
+  delegatedToId String?       @db.ObjectId
+  status        String        @default("PENDING")
+  comment       String?
+  decidedById   String?       @db.ObjectId
+  decidedAt     DateTime?
+  expiresAt     DateTime?
+  version       Int           @default(0)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([ticketId, stepOrder])
+  @@index([approverId, status])
+}
+
+model TicketEscalation {
+  id            String        @id @default(auto()) @map("_id") @db.ObjectId
+  ticketId      String        @db.ObjectId
+  ticket        ServiceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  level         Int           @default(1)
+  escalatedToId String?       @db.ObjectId
+  reason        String
+  triggerType   String        @default("MANUAL")
+  actorId       String?       @db.ObjectId
+  createdAt     DateTime      @default(now())
+
+  @@index([ticketId, level])
+}
+
+model TicketFeedback {
+  id             String        @id @default(auto()) @map("_id") @db.ObjectId
+  ticketId       String        @unique @db.ObjectId
+  ticket         ServiceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  employeeId     String        @db.ObjectId
+  rating         Int
+  serviceQuality Int?
+  comment        String?
+  createdAt      DateTime      @default(now())
+}
+
+model KnowledgeBaseArticle {
+  id              String    @id @default(auto()) @map("_id") @db.ObjectId
+  title           String
+  slug            String    @unique
+  department      String
+  categoryName    String
+  summary         String?
+  content         String
+  tagsJson        Json?
+  visibility      String    @default("PUBLIC_EMPLOYEE")
+  status          String    @default("DRAFT")
+  authorId        String?   @db.ObjectId
+  versionNumber   Int       @default(1)
+  publishedAt     DateTime?
+  expiresAt       DateTime?
+  helpfulCount    Int       @default(0)
+  notHelpfulCount Int       @default(0)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([department, status, visibility])
+}
+
+model ITAsset {
+  id                String           @id @default(auto()) @map("_id") @db.ObjectId
+  assetTag          String           @unique
+  assetType         String
+  brand             String
+  model             String
+  serialNumber      String?
+  purchaseDateKey   String?
+  warrantyExpiryKey String?
+  status            String           @default("AVAILABLE")
+  assignedToId      String?          @db.ObjectId
+  assignedTo        Employee?        @relation("ITAssetAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  locationName      String?
+  allocationDateKey String?
+  returnDateKey     String?
+  notes             String?
+  version           Int              @default(0)
+  history           ITAssetHistory[]
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([status, assignedToId])
+  @@index([assetType])
+}
+
+model ITAssetHistory {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  assetId    String   @db.ObjectId
+  asset      ITAsset  @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  eventType  String
+  employeeId String?  @db.ObjectId
+  actorId    String?  @db.ObjectId
+  notes      String?
+  ticketId   String?  @db.ObjectId
+  createdAt  DateTime @default(now())
+
+  @@index([assetId, createdAt])
+}
+
+model ServiceDeskSettings {
+  id                    String   @id @default(auto()) @map("_id") @db.ObjectId
+  maxAttachmentBytes    Int      @default(5242880)
+  allowEmployeePriority Boolean  @default(false)
+  reopenWindowDays      Int      @default(7)
+  feedbackScaleMax      Int      @default(5)
+  autoCloseResolvedDays Int      @default(7)
+  backlogAlertThreshold Int      @default(50)
+  updatedById           String?  @db.ObjectId
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 }
