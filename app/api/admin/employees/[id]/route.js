@@ -29,6 +29,12 @@ export async function PATCH(request, context) {
     if (!target) {
       return NextResponse.json({ error: 'Employee not found.' }, { status: 404 });
     }
+    if (target.role === 'DEMO_VIEWER' || target.isDemo) {
+      return NextResponse.json(
+        { error: 'Forbidden: DEMO_VIEWER and demo accounts cannot be modified.' },
+        { status: 403 }
+      );
+    }
 
     if (auth.user.role === 'HR_ADMIN' && ADMIN_PORTAL_ROLES.includes(target.role)) {
       return NextResponse.json(
